@@ -20,6 +20,7 @@ from pulse.data.models import (
     SchoolScheduleEntry,
     UserProfile,
     Workout,
+    WorkoutExercise,
 )
 
 logger = get_logger(__name__)
@@ -52,11 +53,55 @@ _ACTIVITY_PLAN: tuple[tuple[int, str, str, int, str, float | None], ...] = (
     (6, "Long run", "run", 52, "high", 10.4),
 )
 
-_WORKOUTS: tuple[tuple[str, str, int, str], ...] = (
-    ("Full body base", "strength", 45, "Squat, hinge, push, pull, carry."),
-    ("Easy aerobic", "cardio", 30, "Conversational pace, nose breathing."),
-    ("Evening mobility", "mobility", 15, "Hips, ankles and thoracic spine."),
-    ("Rest day flow", "recovery", 20, "Light movement and breathing."),
+#: ``(name, focus, planned minutes, description, exercises)`` where each
+#: exercise is ``(name, sets, reps, load, rest seconds)``; ``None`` means the
+#: plan genuinely does not prescribe that measurement.
+_WORKOUTS: tuple[tuple[str, str, int, str, tuple[tuple[str, int | None, str | None, str | None, int | None], ...]], ...] = (
+    (
+        "Full body base",
+        "strength",
+        45,
+        "Squat, hinge, push, pull, carry.",
+        (
+            ("Goblet squat", 3, "8-12", "16 kg", 90),
+            ("Romanian deadlift", 3, "8-10", "2 x 12 kg", 90),
+            ("Press-up", 3, "to failure", "Bodyweight", 60),
+            ("Single-arm row", 3, "10 each side", "16 kg", 60),
+            ("Farmer carry", 3, "40 m", "2 x 16 kg", 75),
+        ),
+    ),
+    (
+        "Easy aerobic",
+        "cardio",
+        30,
+        "Conversational pace, nose breathing.",
+        (
+            ("Walk to warm up", None, "5 min", None, None),
+            ("Easy run", None, "20 min", None, None),
+            ("Walk to cool down", None, "5 min", None, None),
+        ),
+    ),
+    (
+        "Evening mobility",
+        "mobility",
+        15,
+        "Hips, ankles and thoracic spine.",
+        (
+            ("90/90 hip switch", 2, "8 each side", None, 30),
+            ("Ankle rock", 2, "45 s", None, 30),
+            ("Thoracic opener", 2, "8 each side", None, 30),
+        ),
+    ),
+    (
+        "Rest day flow",
+        "recovery",
+        20,
+        "Light movement and breathing.",
+        (
+            ("Easy spin", None, "10 min", None, None),
+            ("Box breathing", None, "5 min", None, None),
+        ),
+    ),
 )
 
 _ACHIEVEMENTS: tuple[tuple[str, str, str, str, bool], ...] = (
@@ -118,11 +163,31 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
     summary["activities"] = data.activities.count()
 
     if data.workouts.count() == 0:
-        for name, focus, minutes, notes in _WORKOUTS:
-            data.workouts.add(
+        for name, focus, minutes, notes, exercises in _WORKOUTS:
+            plan = data.workouts.add(
                 Workout(name=name, focus=focus, planned_minutes=minutes, notes=notes)
             )
+            if plan.id is None:  # pragma: no cover - the insert returns an id
+                continue
+            data.workout_exercises.replace_for_workout(
+                plan.id,
+                [
+                    WorkoutExercise(
+                        workout_id=plan.id,
+                        position=position,
+                        name=exercise_name,
+                        sets=sets,
+                        reps=reps,
+                        load_note=load,
+                        rest_seconds=rest,
+                    )
+                    for position, (exercise_name, sets, reps, load, rest) in enumerate(
+                        exercises
+                    )
+                ],
+            )
     summary["workouts"] = data.workouts.count()
+    summary["workout_exercises"] = data.workout_exercises.count()
 
     if data.achievements.count() == 0:
         for code, title, description, category, unlocked in _ACHIEVEMENTS:

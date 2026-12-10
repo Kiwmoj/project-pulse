@@ -131,7 +131,41 @@ class ActivityRepository(BaseRepository):
 
         return [Activity.from_row(row) for row in self.db.query_all(sql, tuple(params))]
 
+    def list_for_workout(self, workout_id: int, limit: int | None = None) -> list[Activity]:
+        """Sessions recorded from one training plan, newest first."""
+        sql = (
+            f"SELECT * FROM {self.table} WHERE workout_id = ? "  # noqa: S608
+            "ORDER BY occurred_on DESC, id DESC"
+        )
+        params: list[object] = [workout_id]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(max(1, limit))
+        return [Activity.from_row(row) for row in self.db.query_all(sql, tuple(params))]
+
     # ------------------------------------------------------------ aggregates
+
+    def usage_by_workout(self) -> dict[int, tuple[int, int, date]]:
+        """Per plan, ``(sessions, total minutes, most recent date)``.
+
+        Only plans that actually produced a session appear, so a plan with no
+        recorded use is absent rather than present with zeros.
+        """
+        rows = self.db.query_all(
+            "SELECT workout_id, COUNT(*) AS sessions, "
+            "COALESCE(SUM(duration_minutes), 0) AS minutes, "
+            f"MAX(occurred_on) AS last_on FROM {self.table} "  # noqa: S608
+            "WHERE workout_id IS NOT NULL GROUP BY workout_id"
+        )
+        return {
+            int(row["workout_id"]): (
+                int(row["sessions"] or 0),
+                int(row["minutes"] or 0),
+                date.fromisoformat(str(row["last_on"])),
+            )
+            for row in rows
+            if row["last_on"]
+        }
 
     def total_minutes_between(self, start: date, end: date) -> int:
         return int(

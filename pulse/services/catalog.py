@@ -86,6 +86,50 @@ def schedule_category(key: str | None) -> ScheduleCategoryInfo:
     return _CATEGORY_BY_KEY.get(key or "", _CATEGORY_BY_KEY["other"])
 
 
+@dataclass(frozen=True, slots=True)
+class WorkoutFocusInfo:
+    """One kind of training plan."""
+
+    key: str
+    label: str
+    icon: str
+    color_role: str
+    #: The activity type a session of this plan is recorded as by default.
+    #: It is a starting point in the form, not a rule: the student can change
+    #: it before saving, because a cardio plan may be a run or a ride.
+    activity_type: str
+    #: Used in generated sentences, e.g. "a strength plan".
+    phrase: str
+
+
+WORKOUT_FOCUSES: Final[tuple[WorkoutFocusInfo, ...]] = (
+    WorkoutFocusInfo("general", "General", "layers", "hue_slate", "other", "a plan"),
+    WorkoutFocusInfo(
+        "strength", "Strength", "training", "hue_amber", "strength", "a strength plan"
+    ),
+    WorkoutFocusInfo("cardio", "Cardio", "run", "hue_blue", "run", "a cardio plan"),
+    WorkoutFocusInfo(
+        "mobility", "Mobility", "mobility", "hue_green", "mobility", "a mobility plan"
+    ),
+    WorkoutFocusInfo(
+        "recovery", "Recovery", "timer", "hue_teal", "mobility", "a recovery plan"
+    ),
+)
+
+_FOCUS_BY_KEY: Final[dict[str, WorkoutFocusInfo]] = {
+    info.key: info for info in WORKOUT_FOCUSES
+}
+
+WORKOUT_FOCUS_CHOICES: Final[tuple[tuple[str, str], ...]] = tuple(
+    (info.label, info.key) for info in WORKOUT_FOCUSES
+)
+
+
+def workout_focus(key: str | None) -> WorkoutFocusInfo:
+    """Look up a plan focus, falling back to ``general``."""
+    return _FOCUS_BY_KEY.get(key or "", _FOCUS_BY_KEY["general"])
+
+
 INTENSITY_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Low", "low"),
     ("Moderate", "moderate"),

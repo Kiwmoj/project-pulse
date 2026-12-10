@@ -19,6 +19,7 @@ from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
+from pulse.ui.theme.palette import THEMES
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import WrappingLabel
 from pulse.ui.widgets.responsive_grid import ResponsiveGrid
@@ -33,8 +34,7 @@ def _settle(qt_app) -> None:
         qt_app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 250)
 
 
-@pytest.fixture
-def shown_window(
+def _show(
     qt_app, context: DataContext, settings: SettingsService
 ) -> Iterator[MainWindow]:
     theme = ThemeManager(qt_app, settings)
@@ -50,6 +50,79 @@ def shown_window(
     theme.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qt_app.processEvents()
+
+
+@pytest.fixture
+def shown_window(
+    qt_app, context: DataContext, settings: SettingsService
+) -> Iterator[MainWindow]:
+    yield from _show(qt_app, context, settings)
+
+
+@pytest.fixture(params=sorted(THEMES))
+def trained_window(
+    request, qt_app, context: DataContext, settings: SettingsService
+) -> Iterator[MainWindow]:
+    """A window on a library of real plans, in each theme in turn.
+
+    An empty page cannot clip text that is not there, so the Training sweep
+    runs against plans that have descriptions, exercises and recorded
+    sessions - the content the page actually has to lay out.
+    """
+    settings.set_theme_key(request.param)
+    _seed_training_library(context)
+    yield from _show(qt_app, context, settings)
+
+
+def _seed_training_library(context: DataContext) -> None:
+    from datetime import date
+
+    from pulse.data.models import Activity, Workout, WorkoutExercise
+    from pulse.services.training_service import TrainingService
+
+    service = TrainingService(context)
+    plan = service.save(
+        Workout(
+            name="Full body base, built around Tuesday and Thursday practice",
+            focus="strength",
+            planned_minutes=45,
+            notes=(
+                "Squat, hinge, push, pull and carry, in that order. Keep the last "
+                "set of every exercise two repetitions short of failure so the "
+                "session does not eat into Thursday's practice."
+            ),
+        ),
+        [
+            WorkoutExercise(
+                name="Goblet squat", sets=3, reps="8-12", load_note="16 kg", rest_seconds=90
+            ),
+            WorkoutExercise(
+                name="Romanian deadlift",
+                sets=3,
+                reps="8-10",
+                load_note="2 x 12 kg",
+                rest_seconds=90,
+                notes="Push the hips back rather than bending the knees.",
+            ),
+            WorkoutExercise(name="Press-up", sets=3, reps="to failure", rest_seconds=60),
+        ],
+    )
+    service.save(
+        Workout(name="Evening mobility", focus="mobility", planned_minutes=15),
+        [WorkoutExercise(name="90/90 hip switch", sets=2, reps="8 each side")],
+    )
+    service.save(Workout(name="Easy aerobic", focus="cardio", planned_minutes=30))
+
+    if plan.id is not None:
+        context.activities.add(
+            Activity(
+                title="Full body base",
+                activity_type="strength",
+                occurred_on=date.today(),
+                duration_minutes=50,
+                workout_id=plan.id,
+            )
+        )
 
 
 # --------------------------------------------------------------- the label itself
@@ -139,6 +212,61 @@ def test_the_dashboard_never_scrolls_sideways(shown_window, qt_app, width) -> No
     page = shown_window._pages["command_center"]  # noqa: SLF001
     scroll = page._scroll  # noqa: SLF001
     assert scroll.widget().width() <= scroll.viewport().width()
+
+
+# -------------------------------------------------- Training, with real plans
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_training_page_clips_nothing_in_any_theme(
+    trained_window, qt_app, width
+) -> None:
+    trained_window.navigate("training")
+    trained_window.resize(width, 760)
+    _settle(qt_app)
+
+    page = trained_window._pages["training"]  # noqa: SLF001
+    clipped = [
+        (label.objectName(), label.width(), label.height(),
+         label.heightForWidth(label.width()), label.text()[:40])
+        for label in page.findChildren(QLabel)
+        if label.isVisible()
+        and label.wordWrap()
+        and label.heightForWidth(label.width()) > label.height()
+    ]
+    assert clipped == []
+
+    collapsed = [
+        label.objectName()
+        for label in page.findChildren(QLabel)
+        if label.isVisible() and label.text() and label.height() == 0
+    ]
+    assert collapsed == []
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_training_page_never_scrolls_sideways(trained_window, qt_app, width) -> None:
+    trained_window.navigate("training")
+    trained_window.resize(width, 760)
+    _settle(qt_app)
+
+    page = trained_window._pages["training"]  # noqa: SLF001
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_training_summary_keeps_at_least_one_column(
+    trained_window, qt_app, width
+) -> None:
+    trained_window.navigate("training")
+    trained_window.resize(width, 760)
+    _settle(qt_app)
+
+    page = trained_window._pages["training"]  # noqa: SLF001
+    grids = page.findChildren(ResponsiveGrid)
+    assert grids, "the library summary is built from a reflowing grid"
+    assert all(grid.columns >= 1 for grid in grids)
 
 
 # ------------------------------------------------------------- the reflowing grid

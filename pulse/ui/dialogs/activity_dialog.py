@@ -23,6 +23,7 @@ from pulse.services.catalog import (
     activity_type,
 )
 from pulse.services.recommendation_service import Suggestion
+from pulse.services.training_service import PlanStart
 from pulse.ui.dialogs.base import PulseDialog
 from pulse.ui.dialogs.fields import FormField
 from pulse.ui.theme.theme_manager import ThemeManager
@@ -38,6 +39,10 @@ class ActivityDialog(PulseDialog):
 
     The distance box is only enabled for activity types that can have one, so
     a strength session can never be saved carrying kilometres.
+
+    A session started from a training plan comes through this same form rather
+    than a second one of its own: it arrives pre-filled from the plan, and the
+    plan's id travels with it so the saved record can be traced back.
     """
 
     def __init__(
@@ -46,22 +51,22 @@ class ActivityDialog(PulseDialog):
         *,
         activity: Activity | None = None,
         suggestion: Suggestion | None = None,
+        plan: PlanStart | None = None,
         parent: QWidget | None = None,
     ) -> None:
         editing = activity is not None
         super().__init__(
             theme,
-            title="Edit activity" if editing else "Record activity",
-            subtitle=(
-                "Change what you recorded."
-                if editing
-                else "Everything here is stored on this device."
-            ),
+            title=_dialog_title(editing, plan),
+            subtitle=_dialog_subtitle(editing, plan),
             submit_text="Save changes" if editing else "Record activity",
             width=480,
             parent=parent,
         )
         self._editing = activity
+        # Editing keeps whatever link the record already had; a new session
+        # started from a plan gains that plan's.
+        self._workout_id = activity.workout_id if activity else (plan.workout_id if plan else None)
 
         # ------------------------------------------------------------- title
         self._title = QLineEdit(self)
@@ -151,6 +156,8 @@ class ActivityDialog(PulseDialog):
 
         if activity is not None:
             self._load(activity)
+        elif plan is not None:
+            self._load_plan(plan)
         elif suggestion is not None:
             self._load_suggestion(suggestion)
         self._sync_distance()
@@ -168,6 +175,21 @@ class ActivityDialog(PulseDialog):
         self._distance.setValue(activity.distance_km or 0.0)
         self._intensity.set_current(activity.intensity)
         self._notes.setPlainText(activity.notes or "")
+
+    def _load_plan(self, plan: PlanStart) -> None:
+        """Pre-fill from a training plan, leaving the student to confirm it.
+
+        Every value is still editable: the plan's target is what it aims at,
+        not what the session was, so the student records what they actually
+        did before saving.
+        """
+        self._title.setText(plan.title)
+        index = self._type.findData(plan.activity_type)
+        if index >= 0:
+            self._type.setCurrentIndex(index)
+        self._duration.setValue(plan.minutes)
+        if plan.notes:
+            self._notes.setPlainText(plan.notes)
 
     def _load_suggestion(self, suggestion: Suggestion) -> None:
         """Pre-fill from a recommendation, leaving the student to confirm it."""
@@ -223,4 +245,22 @@ class ActivityDialog(PulseDialog):
             distance_km=distance or None,
             intensity=self._intensity.current,
             notes=notes or None,
+            workout_id=self._workout_id,
         )
+
+
+def _dialog_title(editing: bool, plan: PlanStart | None) -> str:
+    if editing:
+        return "Edit activity"
+    return "Start this plan" if plan is not None else "Record activity"
+
+
+def _dialog_subtitle(editing: bool, plan: PlanStart | None) -> str:
+    if editing:
+        return "Change what you recorded."
+    if plan is not None:
+        return (
+            f'"{plan.title}" is filled in from the plan. Adjust it to what you '
+            "actually did, then record it."
+        )
+    return "Everything here is stored on this device."

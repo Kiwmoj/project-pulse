@@ -33,6 +33,7 @@ from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
 from pulse.ui.pages.schedule_page import SchedulePage
 from pulse.ui.pages.settings_page import SettingsPage
+from pulse.ui.pages.training_page import TrainingPage
 from pulse.ui.theme.icons import app_icon
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.frameless import ResizeFrame
@@ -145,6 +146,10 @@ class MainWindow(QMainWindow):
             page = SchedulePage(spec, self._theme, self._services, parent=self)
             page.data_changed.connect(self._on_records_changed)
             return page
+        if spec.key == "training":
+            page = TrainingPage(spec, self._theme, self._services, parent=self)
+            page.data_changed.connect(self._on_records_changed)
+            return page
         if spec.key == "settings":
             page = SettingsPage(spec, self._theme, self._settings, self._data, parent=self)
             page.preferences_changed.connect(self._on_preferences_changed)
@@ -218,8 +223,18 @@ class MainWindow(QMainWindow):
             page.show_day(day)
 
     def _on_records_changed(self) -> None:
-        """A page wrote to the database: re-read anything that shows it."""
+        """A page wrote to the database: re-read anything that shows it.
+
+        Starting a training plan records an activity, and recording an
+        activity changes what a plan can report about its own use, so neither
+        page may keep what it read before the write.
+        """
         self._refresh_dashboard()
+        for key in ("activity", "training"):
+            page = self._pages.get(key)
+            reload_page = getattr(page, "reload", None)
+            if callable(reload_page):
+                reload_page()
 
     def _open_search_result(self, result: object) -> None:
         """Open the page a search hit belongs to and point it at the record."""

@@ -147,6 +147,43 @@ _ADD_DISTANCE_AND_CATEGORIES: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_schedule_category ON school_schedule (category)",
 )
 
+_ADD_WORKOUT_EXERCISES: tuple[str, ...] = (
+    # A plan's exercises live in their own table rather than as a blob on the
+    # plan: the Training module lists, reorders and edits them individually,
+    # and a blob could not be queried or validated row by row.
+    #
+    # ``reps`` is text because a real plan says "8-12", "to failure" or
+    # "45 s" as often as it says a single number, and storing those as an
+    # integer would mean either refusing them or inventing one.
+    """
+    CREATE TABLE IF NOT EXISTS workout_exercises (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        workout_id   INTEGER NOT NULL REFERENCES workouts (id) ON DELETE CASCADE,
+        position     INTEGER NOT NULL DEFAULT 0,
+        name         TEXT    NOT NULL,
+        sets         INTEGER,
+        reps         TEXT,
+        load_note    TEXT,
+        rest_seconds INTEGER,
+        notes        TEXT,
+        created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(name)) > 0),
+        CHECK (position >= 0),
+        CHECK (sets IS NULL OR sets > 0),
+        CHECK (rest_seconds IS NULL OR rest_seconds >= 0)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_workout_exercises_plan "
+    "ON workout_exercises (workout_id, position)",
+    # A session recorded from a plan points back at it, so the Training page
+    # can show which plans were actually used from the activities themselves
+    # rather than guessing from matching titles. Deleting a plan clears the
+    # link instead of deleting the session: the session really happened.
+    "ALTER TABLE activities ADD COLUMN workout_id INTEGER "
+    "REFERENCES workouts (id) ON DELETE SET NULL",
+    "CREATE INDEX IF NOT EXISTS idx_activities_workout ON activities (workout_id)",
+)
+
 #: Ordered migration chain. Append only.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
@@ -154,6 +191,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=2,
         name="activity_distance_and_schedule_categories",
         statements=_ADD_DISTANCE_AND_CATEGORIES,
+    ),
+    Migration(
+        version=3,
+        name="workout_exercises_and_activity_plan_link",
+        statements=_ADD_WORKOUT_EXERCISES,
     ),
 )
 

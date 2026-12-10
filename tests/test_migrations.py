@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "school_schedule",
     "activities",
     "workouts",
+    "workout_exercises",
     "achievements",
     "journal_entries",
     "schema_migrations",

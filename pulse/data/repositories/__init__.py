@@ -12,6 +12,7 @@ from pulse.data.repositories.journal_repository import JournalRepository
 from pulse.data.repositories.profile_repository import UserProfileRepository
 from pulse.data.repositories.schedule_repository import ScheduleRepository
 from pulse.data.repositories.settings_repository import SettingsRepository
+from pulse.data.repositories.workout_exercise_repository import WorkoutExerciseRepository
 from pulse.data.repositories.workout_repository import WorkoutRepository
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "ScheduleRepository",
     "ActivityRepository",
     "WorkoutRepository",
+    "WorkoutExerciseRepository",
     "AchievementRepository",
     "JournalRepository",
     "SettingsRepository",

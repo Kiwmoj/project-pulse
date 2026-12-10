@@ -144,6 +144,9 @@ class Activity(PulseModel):
     distance_km: float | None = Field(default=None, ge=0, le=1000)
     intensity: Intensity = "moderate"
     notes: str | None = Field(default=None, max_length=500)
+    #: The training plan this session was recorded from, when it was started
+    #: from one. ``None`` for an activity logged on its own.
+    workout_id: int | None = None
     created_at: str | None = None
 
     @model_validator(mode="after")
@@ -172,7 +175,7 @@ class Activity(PulseModel):
 
 
 class Workout(PulseModel):
-    """A reusable training plan. Sets and exercises arrive in a later phase."""
+    """A reusable training plan: its header. Its exercises are their own rows."""
 
     id: int | None = None
     name: str = Field(min_length=1, max_length=80)
@@ -180,6 +183,59 @@ class Workout(PulseModel):
     planned_minutes: int = Field(default=30, ge=1, le=600)
     notes: str | None = Field(default=None, max_length=1000)
     created_at: str | None = None
+
+
+class WorkoutExercise(PulseModel):
+    """One exercise inside a training plan, at a fixed position in it.
+
+    Every measurement is optional because plans are written at the level of
+    detail their author wants: "Push-ups, 3 x 10, 60 s rest" and "Easy spin"
+    are both real entries, and the second one invents nothing to fill the
+    columns it does not use.
+    """
+
+    id: int | None = None
+    workout_id: int | None = None
+    position: int = Field(default=0, ge=0, le=200)
+    name: str = Field(min_length=1, max_length=80)
+    sets: int | None = Field(default=None, ge=1, le=50)
+    #: Free text, because "8-12", "to failure" and "45 s" are all real answers.
+    reps: str | None = Field(default=None, max_length=30)
+    load_note: str | None = Field(default=None, max_length=40)
+    rest_seconds: int | None = Field(default=None, ge=0, le=3600)
+    notes: str | None = Field(default=None, max_length=300)
+    created_at: str | None = None
+
+    @property
+    def prescription(self) -> str:
+        """``3 x 8-12``, ``3 sets`` or ``8-12`` - whatever was actually given."""
+        if self.sets and self.reps:
+            return f"{self.sets} x {self.reps}"
+        if self.sets:
+            return f"{self.sets} {'set' if self.sets == 1 else 'sets'}"
+        return self.reps or ""
+
+    @property
+    def rest_label(self) -> str:
+        """``60 s`` or ``2 min`` rest, or an empty string if none was set."""
+        if self.rest_seconds is None:
+            return ""
+        if self.rest_seconds < 90 or self.rest_seconds % 60:
+            return f"{self.rest_seconds} s"
+        return f"{self.rest_seconds // 60} min"
+
+    def detail(self, separator: str = "  -  ") -> str:
+        """The parts that were filled in, joined; empty when none were."""
+        parts = [
+            part
+            for part in (
+                self.prescription,
+                self.load_note or "",
+                f"{self.rest_label} rest" if self.rest_label else "",
+            )
+            if part
+        ]
+        return separator.join(parts)
 
 
 class Achievement(PulseModel):

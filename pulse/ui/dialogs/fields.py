@@ -54,6 +54,16 @@ class FormField(QFrame):
         self.set_error(problem or "")
         return problem
 
+    def set_hint(self, text: str) -> None:
+        """Replace the hint under the control, hiding it when empty.
+
+        A hint that depends on the control's own value - what a chosen option
+        will actually do - has to be rewritten as the value changes, which is
+        why it is not fixed at construction.
+        """
+        self._hint.setText(text)
+        self._hint.setVisible(bool(text) and not self._error.isVisible())
+
     def set_error(self, text: str) -> None:
         self._error.setText(text)
         self._error.setVisible(bool(text))

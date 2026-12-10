@@ -3,10 +3,11 @@
 **Fitness, movement and productivity for students — on the Windows desktop.**
 
 This build carries the application shell and design system, the local
-database, and three working modules: the **Command Center** dashboard, the
-**Activity** feed and **My Schedule**, the weekly calendar. Training,
-Achievements, Analytics and Journal are scheduled for later phases and are
-represented here by honest empty states rather than placeholder controls.
+database, and four working modules: the **Command Center** dashboard, the
+**Activity** feed, **My Schedule**, the weekly calendar, and **Training**, the
+plan library. Achievements, Analytics and Journal are scheduled for later
+phases and are represented here by honest empty states rather than placeholder
+controls.
 
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
@@ -67,9 +68,9 @@ folder. Setting the `PULSE_DATA_DIR` environment variable moves everything.
 * Persistent sidebar navigation across eight pages, with `Ctrl+1`…`Ctrl+8`
   shortcuts, `F5` to reload the current page and `Ctrl+K` for search. Pages
   fade in over 130 ms; the incoming page is interactive throughout.
-* Global search in the header over activities and the timetable, with keyboard
-  selection. It searches the two tables that hold records today and does not
-  pretend to search the modules that store nothing yet.
+* Global search in the header over activities, the timetable and training
+  plans, with keyboard selection. It searches the tables that hold records
+  today and does not pretend to search the modules that store nothing yet.
 * A profile control showing who the data belongs to and that it is held on
   this device. There is no notification area: nothing in the application
   raises notifications, and a bell that can never ring is decoration.
@@ -112,6 +113,27 @@ between its commitments called out. Click a commitment to edit it, or an empty
 slot to add one at that day and time. Categories — lesson, study, sport, club,
 exam, other — each carry their own colour.
 
+### Training
+The plan library. A plan is built once — a name, what kind of session it is, a
+target duration, a description and the exercises in it, each with optional
+sets, reps, load, rest and a cue — and reordered, edited or deleted from the
+same form. Search across plan names, descriptions and exercise names, filter
+by type, and sort by name, newest, last used or duration.
+
+**Starting a plan records an ordinary activity**, through the same form the
+Activity page uses: the session lands in the one feed and the one weekly chart
+rather than in a parallel history, and it carries the plan's id, so each plan
+shows how many sessions it has produced, when it was last used and how long
+they averaged. That is the only thing the page claims about use. There is no
+adherence percentage and no plan streak, because no record backs one; a plan
+that has never been started says exactly that. An activity that merely happens
+to share a plan's name is not counted as a use of it.
+
+Deleting a plan removes its exercises but keeps the sessions it produced —
+those happened — and the confirmation says so before anything is removed.
+"No plans yet" and "nothing matches these filters" are different states and
+say different things.
+
 ### Forms and dialogs
 Custom frameless dialogs rather than Qt's defaults: a header, the fields, and
 a footer whose primary button is the default. Validation is shown on the field
@@ -126,16 +148,16 @@ blocking it, because timetables genuinely overlap.
 * Two densities — Comfortable and Compact — that rescale spacing and type.
 * Colour, spacing, radius and type tokens in `pulse/ui/theme/tokens.py`; the
   Qt stylesheet is generated from them, so no component hard-codes a colour.
-* A 55-icon Lucide-style SVG set, recoloured per theme at the display's pixel
+* A 57-icon Lucide-style SVG set, recoloured per theme at the display's pixel
   ratio. No emoji is used as an icon anywhere.
 * The stylesheet is split by concern — `base`, `navigation`, `surfaces`,
   `controls`, `data_display`, `forms`, `dialogs` — under
   `pulse/ui/theme/qss/`, rather than living in one sheet.
 * Reusable components: cards, stat tiles, list rows, icon tiles, badges,
   chips, segmented controls, icon buttons, a search field, a profile control,
-  activity rows, suggestion cards, a day timeline, the week calendar, section
-  and page headers, empty states, a progress meter, a responsive grid and the
-  weekly chart.
+  activity rows, plan cards, exercise rows, suggestion cards, a day timeline,
+  the week calendar, section and page headers, empty states, a progress meter,
+  a responsive grid, a wrapping flow row and the weekly chart.
 
 ### Data layer
 * SQLite with WAL, enforced foreign keys and explicit transaction boundaries;
@@ -144,13 +166,15 @@ blocking it, because timetables genuinely overlap.
   history. Migrations run in order, each in its own transaction, and a failure
   leaves the database on its previous version.
 * Pydantic models for `UserProfile`, `SchoolSchedule`, `Activity`, `Workout`,
-  `Achievement`, `JournalEntry` and `UserSettings`, so an invalid record can
-  reach neither the database nor the interface.
+  `WorkoutExercise`, `Achievement`, `JournalEntry` and `UserSettings`, so an
+  invalid record can reach neither the database nor the interface.
 * A repository per table, returning validated models; the UI writes no SQL.
 * Services sit between the two and hold the logic that is not about pixels:
-  the feed and its filters, the week layout and its free gaps, the
-  recommendation rules, and search. They import no Qt, which is why they can
-  be tested directly.
+  the feed and its filters, the week layout and its free gaps, the plan
+  library and the use its plans have had, the recommendation rules, and
+  search. They import no Qt, which is why they can be tested directly.
+* A session recorded from a plan carries that plan's id, which is how use is
+  counted; deleting a plan clears the link rather than deleting the session.
 
 ### Settings
 Appearance (theme, density), preferences (display name, start page, week
@@ -196,6 +220,7 @@ pulse/
 │   ├── dashboard_service.py    builds the Command Center snapshot
 │   ├── activity_service.py     the feed, its filters and its summaries
 │   ├── schedule_service.py     the week, overlap layout and free gaps
+│   ├── training_service.py     the plan library and the use plans have had
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -207,7 +232,7 @@ pulse/
 │   ├── widgets/                reusable components
 │   ├── dialogs/                custom dialogs, form fields, confirmation
 │   └── pages/                  Command Center, Activity, My Schedule,
-│                               modules, Settings
+│                               Training, modules, Settings
 └── assets/icons/               SVG icon set and brand mark
 
 tests/                          automated tests (pytest)
@@ -216,8 +241,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 12,000 lines of Python across 96 modules, plus 2,400 lines of tests
-in 13 test modules.
+Roughly 14,300 lines of Python across 104 modules, plus 3,600 lines of tests
+in 16 test modules.
 
 ---
 
@@ -227,7 +252,7 @@ in 13 test modules.
 python -m pytest
 ```
 
-247 tests, all passing, covering:
+332 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -241,9 +266,11 @@ python -m pytest
 | Tokens, themes, stylesheet generation, navigation model | `test_design_system.py` |
 | Date, time and duration helpers | `test_datetime_utils.py` |
 | Window, navigation, settings round-trips, CLI | `test_application.py` |
-| Wrapping, clipping and grid reflow at 1024-1440px | `test_layout.py` |
+| Wrapping, clipping and grid reflow at 1024-1440px, Training in all three themes | `test_layout.py` |
 | Feed filters, week layout, free gaps, recommendations, search | `test_services.py` |
 | Feed page, dialogs and validation, calendar clicks, transitions | `test_interface_redesign.py` |
+| Plan library, filters, usage counted from activities, atomic saves | `test_training_service.py` |
+| Training page, plan and exercise forms, starting a plan, deleting one | `test_training_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

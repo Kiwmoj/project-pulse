@@ -17,6 +17,7 @@ from pulse.services.recommendation_service import RecommendationService
 from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
 from pulse.services.settings_service import SettingsService
+from pulse.services.training_service import TrainingService
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,7 @@ class Services:
     dashboard: DashboardService
     activity: ActivityService
     schedule: ScheduleService
+    training: TrainingService
     recommendations: RecommendationService
     search: SearchService
 
@@ -42,6 +44,7 @@ class Services:
             dashboard=DashboardService(data, week_start=prefs.week_start()),
             activity=ActivityService(data),
             schedule=schedule,
+            training=TrainingService(data),
             recommendations=RecommendationService(data, schedule),
             search=SearchService(data),
         )

@@ -123,6 +123,41 @@ QSS = r'''
 #DangerIconButton { background-color: transparent; border: 1px solid transparent; border-radius: ${radius_sm}px; padding: 5px; min-height: 0px; }
 #DangerIconButton:hover { background-color: $danger; }
 
+/* ============================== training ========================== */
+#PlanCard {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#PlanCard:hover { border-color: $border_strong; }
+#PlanTitle { font-size: ${fs_subheading}px; font-weight: 600; color: $text_primary; }
+#PlanMeta  { font-size: ${fs_caption}px; color: $text_muted; }
+#PlanDescription { font-size: ${fs_label}px; color: $text_secondary; }
+#PlanUsage { font-size: ${fs_label}px; font-weight: 500; color: $text_secondary; }
+#PlanStatValue { font-size: ${fs_body}px; font-weight: 600; color: $text_primary; }
+#PlanStatLabel { font-size: ${fs_micro}px; color: $text_muted; text-transform: uppercase; }
+
+#ExerciseRow {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: ${radius_md}px;
+}
+#ExerciseRow:hover { background-color: $surface_hover; border-color: $border_strong; }
+#ExerciseOrdinal {
+    background-color: $surface_raised;
+    border-radius: ${radius_sm}px;
+    color: $text_muted;
+    font-size: ${fs_micro}px;
+    font-weight: 700;
+    min-width: 18px;
+    padding: 2px 0px;
+    qproperty-alignment: AlignCenter;
+}
+#ExerciseName   { font-size: ${fs_label}px; font-weight: 600; color: $text_primary; }
+#ExerciseDetail { font-size: ${fs_caption}px; color: $text_secondary; }
+#ExerciseNote   { font-size: ${fs_caption}px; color: $text_muted; }
+#ExerciseScroll, #ExerciseScroll > QWidget > QWidget { background-color: transparent; border: none; }
+
 /* ============================= calendar =========================== */
 #CalendarHeader {
     background-color: $surface;

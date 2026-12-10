@@ -1,9 +1,9 @@
 """Search across the records the application actually holds.
 
-The header's search box is wired to this. It looks in recorded activities and
-in the weekly timetable, because those are the two places that hold text a
-student would search for; it does not pretend to search modules that store
-nothing yet.
+The header's search box is wired to this. It looks in recorded activities, in
+the weekly timetable and in the training plans, because those are the places
+that hold text a student would search for; it does not pretend to search
+modules that store nothing yet.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Final
 from pulse.core.datetime_utils import day_name, format_duration, format_relative_date
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
-from pulse.services.catalog import activity_type, schedule_category
+from pulse.services.catalog import activity_type, schedule_category, workout_focus
 
 logger = get_logger(__name__)
 
@@ -43,7 +43,7 @@ class SearchService:
         self._data = data
 
     def search(self, query: str, *, limit: int = MAX_RESULTS) -> tuple[SearchResult, ...]:
-        """Matching activities and timetable entries, activities first."""
+        """Matching activities, timetable entries and plans, in that order."""
         needle = query.strip().lower()
         if len(needle) < MIN_QUERY_LENGTH:
             return ()
@@ -51,6 +51,7 @@ class SearchService:
         results: list[SearchResult] = []
         results.extend(self._activities(needle))
         results.extend(self._schedule(needle))
+        results.extend(self._plans(needle))
         logger.debug("Search %r matched %s records", query, len(results))
         return tuple(results[:limit])
 
@@ -98,6 +99,37 @@ class SearchService:
                     color_role=info.color_role,
                     page_key="schedule",
                     record_id=entry.id,
+                )
+            )
+        return found
+
+    def _plans(self, needle: str) -> list[SearchResult]:
+        """Training plans, matched on their name, description and exercises."""
+        found: list[SearchResult] = []
+        exercises = self._data.workout_exercises.by_workout()
+        for workout in self._data.workouts.list_all():
+            if workout.id is None:  # pragma: no cover - stored rows have ids
+                continue
+            info = workout_focus(workout.focus)
+            steps = exercises.get(workout.id, [])
+            haystack = " ".join(
+                [workout.name, workout.notes or "", info.label]
+                + [step.name for step in steps]
+            ).lower()
+            if needle not in haystack:
+                continue
+            detail = f"{info.label} plan - {format_duration(workout.planned_minutes)}"
+            if steps:
+                detail += f" - {len(steps)} {'exercise' if len(steps) == 1 else 'exercises'}"
+            found.append(
+                SearchResult(
+                    kind="Training",
+                    title=workout.name,
+                    subtitle=detail,
+                    icon=info.icon,
+                    color_role=info.color_role,
+                    page_key="training",
+                    record_id=workout.id,
                 )
             )
         return found
