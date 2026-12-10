@@ -1,0 +1,93 @@
+"""The shared vocabulary of activity types and schedule categories.
+
+One table, used by every layer: the feed's filters, the calendar's colour
+coding, the recommendation engine's wording and the logging dialog all read
+from here, so a new activity type is added in exactly one place.
+
+The entries name a colour *role* and an icon *name* rather than a colour or a
+pixmap, which keeps this module free of Qt and free of any one theme.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Final
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTypeInfo:
+    """Everything the application needs to know about one activity type."""
+
+    key: str
+    label: str
+    icon: str
+    color_role: str
+    supports_distance: bool
+    #: Used in generated sentences, e.g. "time for a short walk".
+    phrase: str
+
+
+ACTIVITY_TYPES: Final[tuple[ActivityTypeInfo, ...]] = (
+    ActivityTypeInfo("walk", "Walk", "walk", "hue_teal", True, "a walk"),
+    ActivityTypeInfo("run", "Run", "run", "hue_blue", True, "a run"),
+    ActivityTypeInfo("cycle", "Cycle", "cycle", "hue_violet", True, "a ride"),
+    ActivityTypeInfo("strength", "Strength", "training", "hue_amber", False, "a strength session"),
+    ActivityTypeInfo("mobility", "Mobility", "mobility", "hue_green", False, "a mobility session"),
+    ActivityTypeInfo("sport", "Sport", "sport", "hue_rose", False, "a game"),
+    ActivityTypeInfo("study_break", "Study break", "study-break", "hue_blue", False, "a study break"),
+    ActivityTypeInfo("other", "Other", "dot-grid", "hue_slate", False, "a session"),
+)
+
+_ACTIVITY_BY_KEY: Final[dict[str, ActivityTypeInfo]] = {
+    info.key: info for info in ACTIVITY_TYPES
+}
+
+#: ``(label, key)`` pairs, in the order selectors should present them.
+ACTIVITY_TYPE_CHOICES: Final[tuple[tuple[str, str], ...]] = tuple(
+    (info.label, info.key) for info in ACTIVITY_TYPES
+)
+
+
+def activity_type(key: str | None) -> ActivityTypeInfo:
+    """Look up a type, falling back to ``other`` for anything unknown."""
+    return _ACTIVITY_BY_KEY.get(key or "", _ACTIVITY_BY_KEY["other"])
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleCategoryInfo:
+    """One kind of timetable commitment."""
+
+    key: str
+    label: str
+    icon: str
+    color_role: str
+
+
+SCHEDULE_CATEGORIES: Final[tuple[ScheduleCategoryInfo, ...]] = (
+    ScheduleCategoryInfo("lesson", "Lesson", "book", "hue_blue"),
+    ScheduleCategoryInfo("study", "Study", "pencil", "hue_violet"),
+    ScheduleCategoryInfo("sport", "Sport", "sport", "hue_green"),
+    ScheduleCategoryInfo("club", "Club", "users", "hue_amber"),
+    ScheduleCategoryInfo("exam", "Exam", "clipboard-check", "hue_rose"),
+    ScheduleCategoryInfo("other", "Other", "dot-grid", "hue_slate"),
+)
+
+_CATEGORY_BY_KEY: Final[dict[str, ScheduleCategoryInfo]] = {
+    info.key: info for info in SCHEDULE_CATEGORIES
+}
+
+SCHEDULE_CATEGORY_CHOICES: Final[tuple[tuple[str, str], ...]] = tuple(
+    (info.label, info.key) for info in SCHEDULE_CATEGORIES
+)
+
+
+def schedule_category(key: str | None) -> ScheduleCategoryInfo:
+    """Look up a category, falling back to ``other``."""
+    return _CATEGORY_BY_KEY.get(key or "", _CATEGORY_BY_KEY["other"])
+
+
+INTENSITY_CHOICES: Final[tuple[tuple[str, str], ...]] = (
+    ("Low", "low"),
+    ("Moderate", "moderate"),
+    ("High", "high"),
+)

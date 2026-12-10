@@ -1,0 +1,167 @@
+"""Application bootstrap.
+
+Start-up order matters and is deliberate:
+
+1. configure logging, so anything that fails afterwards is recorded;
+2. create the Qt application, so a failure can be reported in a dialog;
+3. open the database and migrate it;
+4. build services, apply the theme, show the window.
+
+A failure in step 3 is reported to the user and exits non-zero rather than
+leaving a half-built window on screen.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Sequence
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from pulse.config.app_config import AppConfig, load_config
+from pulse.config.constants import APP_DISPLAY_NAME, APP_NAME, APP_ORGANISATION, APP_VERSION
+from pulse.core.errors import PulseError
+from pulse.core.logging_setup import configure_logging, get_logger, install_excepthook
+from pulse.data.context import DataContext
+from pulse.services.dashboard_service import DashboardService
+from pulse.services.registry import Services
+from pulse.services.settings_service import SettingsService
+from pulse.ui.main_window import MainWindow
+from pulse.ui.theme.icons import app_icon
+from pulse.ui.theme.theme_manager import ThemeManager
+
+logger = get_logger(__name__)
+
+
+class PulseApplication:
+    """Owns the process-wide objects and the start-up/shutdown sequence."""
+
+    def __init__(self, config: AppConfig | None = None) -> None:
+        self.config = config or load_config()
+        self.qt_app: QApplication | None = None
+        self.data: DataContext | None = None
+        self.settings: SettingsService | None = None
+        self.dashboard: DashboardService | None = None
+        self.services: Services | None = None
+        self.theme: ThemeManager | None = None
+        self.window: MainWindow | None = None
+
+    # ------------------------------------------------------------- start-up
+
+    def configure_logging(self) -> None:
+        self.config.ensure_dirs()
+        configure_logging(
+            self.config.log_path,
+            level=self.config.log_level,
+            to_console=self.config.log_to_console,
+            force=True,
+        )
+        logger.info(
+            "%s %s starting (data: %s)", APP_DISPLAY_NAME, APP_VERSION, self.config.data_dir
+        )
+
+    def create_qt_application(self, argv: Sequence[str] | None = None) -> QApplication:
+        existing = QApplication.instance()
+        if isinstance(existing, QApplication):
+            self.qt_app = existing
+        else:
+            self.qt_app = QApplication(list(argv or sys.argv))
+        self.qt_app.setApplicationName(APP_NAME)
+        self.qt_app.setApplicationDisplayName(APP_DISPLAY_NAME)
+        self.qt_app.setApplicationVersion(APP_VERSION)
+        self.qt_app.setOrganizationName(APP_ORGANISATION)
+        # Fusion gives every platform the same widget metrics, so the design
+        # system's spacing is the only thing deciding layout.
+        self.qt_app.setStyle("Fusion")
+        self.qt_app.setWindowIcon(app_icon())
+        return self.qt_app
+
+    def open_database(self) -> DataContext:
+        """Open and migrate the database. Raises :class:`PulseError` on failure."""
+        self.data = DataContext.from_config(self.config)
+        logger.info(
+            "Database ready at schema v%s (%s)",
+            self.data.db.schema_version,
+            self.config.database_path,
+        )
+        return self.data
+
+    def build(self) -> MainWindow:
+        """Create services, apply the design system and build the window."""
+        if self.data is None:
+            raise PulseError("The database must be opened before building the interface.")
+        app = self.qt_app
+        if app is None:
+            raise PulseError("The Qt application must be created before the interface.")
+
+        self.settings = SettingsService(self.data)
+        self.services = Services.build(self.data, self.settings)
+        self.dashboard = self.services.dashboard
+        self.theme = ThemeManager(app, self.settings)
+        self.theme.apply()
+
+        self.window = MainWindow(self.theme, self.services)
+        return self.window
+
+    # ------------------------------------------------------------------- run
+
+    def run(self, argv: Sequence[str] | None = None) -> int:
+        """Full start-up, event loop, and ordered shutdown."""
+        self.configure_logging()
+        app = self.create_qt_application(argv)
+        install_excepthook(self._report_unexpected_error)
+
+        try:
+            self.open_database()
+        except PulseError as exc:
+            logger.critical("Start-up failed: %s", exc)
+            self._show_startup_error(exc)
+            return 1
+
+        try:
+            window = self.build()
+        except PulseError as exc:
+            logger.critical("Could not build the interface: %s", exc)
+            self._show_startup_error(exc)
+            self.shutdown()
+            return 1
+
+        window.show()
+        logger.info("Interface ready")
+        try:
+            exit_code = app.exec()
+        finally:
+            self.shutdown()
+        logger.info("%s exited with code %s", APP_DISPLAY_NAME, exit_code)
+        return int(exit_code)
+
+    def shutdown(self) -> None:
+        """Release the database. Safe to call more than once."""
+        if self.data is not None:
+            self.data.close()
+            self.data = None
+
+    # ---------------------------------------------------------- error report
+
+    def _show_startup_error(self, error: PulseError) -> None:
+        detail = f"\n\nDetail: {error.detail}" if error.detail else ""
+        location = f"\n\nLog file:\n{self.config.log_path}"
+        if QApplication.instance() is None:  # pragma: no cover - no GUI available
+            print(f"{error.message}{detail}", file=sys.stderr)
+            return
+        QMessageBox.critical(
+            None,
+            f"{APP_DISPLAY_NAME} could not start",
+            f"{error.message}{detail}{location}",
+        )
+
+    def _report_unexpected_error(self, error: BaseException) -> None:
+        """Tell the user an unexpected error was logged, without crashing out."""
+        if QApplication.instance() is None:  # pragma: no cover
+            return
+        QMessageBox.critical(
+            self.window,
+            f"{APP_DISPLAY_NAME} hit an unexpected problem",
+            "Something went wrong and has been written to the log file.\n\n"
+            f"{type(error).__name__}: {error}\n\nLog file:\n{self.config.log_path}",
+        )

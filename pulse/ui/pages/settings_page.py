@@ -1,0 +1,457 @@
+"""The Settings page.
+
+Every control here is wired to storage: changing it writes to the database
+immediately (or on an explicit Save, where a value needs validating) and the
+change survives a restart. Nothing on this page is decorative.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6 import __version__ as pyside_version
+from PySide6.QtCore import QUrl, Qt, Signal, qVersion
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
+
+from pulse.config.constants import APP_PHASE, APP_VERSION
+from pulse.core.errors import PulseError
+from pulse.core.logging_setup import get_logger
+from pulse.data.context import DataContext
+from pulse.services.settings_service import WEEK_START_CHOICES, SettingsService
+from pulse.ui.navigation import NAV_PAGES, PageSpec
+from pulse.ui.theme.palette import theme_choices, theme_for_key
+from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.theme.tokens import DENSITY_CHOICES
+from pulse.ui.widgets.card import Card
+from pulse.ui.widgets.labels import caption, mono, secondary, styled_label
+from pulse.ui.widgets.layout_helpers import divider, hbox, sync_height_for_width, vbox
+from pulse.ui.widgets.section import PageHeader
+from pulse.ui.pages.base_page import BasePage
+
+logger = get_logger(__name__)
+
+
+class SettingsPage(BasePage):
+    """Appearance, preferences, storage facts and application information."""
+
+    #: A preference that other parts of the shell need to react to changed.
+    preferences_changed = Signal()
+    #: The profile name changed, so greetings need re-reading.
+    profile_changed = Signal()
+
+    def __init__(
+        self,
+        spec: PageSpec,
+        theme: ThemeManager,
+        settings: SettingsService,
+        data: DataContext,
+        *,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(spec, theme, parent=parent)
+        self._settings = settings
+        self._data = data
+
+        self.add_widget(
+            PageHeader(
+                "Settings",
+                description=(
+                    "Appearance and preferences are stored in your local Pulse database "
+                    "and applied the moment you change them."
+                ),
+                eyebrow="Settings",
+                parent=self,
+            )
+        )
+        self.add_widget(self._build_appearance_card())
+        self.add_widget(self._build_preferences_card())
+        self.add_widget(self._build_storage_card())
+        self.add_widget(self._build_about_card())
+        self.add_stretch()
+
+        self._sync_controls()
+
+    # ------------------------------------------------------------ appearance
+
+    def _build_appearance_card(self) -> Card:
+        card = Card(
+            "Appearance",
+            "Theme and interface density",
+            theme=self.theme,
+            icon_name="palette",
+            parent=self,
+        )
+
+        self._theme_combo = QComboBox(card)
+        for name, key in theme_choices():
+            self._theme_combo.addItem(name, key)
+        self._theme_combo.setMinimumWidth(170)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+
+        self._theme_description = caption("", parent=card, wrap=True)
+
+        card.add_widget(
+            _setting_row(
+                "Theme",
+                "Colour scheme used across the application.",
+                self._theme_combo,
+                card,
+            )
+        )
+        card.add_widget(self._theme_description)
+
+        self._density_combo = QComboBox(card)
+        for label, key in DENSITY_CHOICES:
+            self._density_combo.addItem(label, key)
+        self._density_combo.setMinimumWidth(170)
+        self._density_combo.currentIndexChanged.connect(self._on_density_changed)
+        card.add_widget(
+            _setting_row(
+                "Density",
+                "Compact reduces spacing and type size, which suits smaller screens.",
+                self._density_combo,
+                card,
+                last=True,
+            )
+        )
+        return card
+
+    def _on_theme_changed(self, _index: int) -> None:
+        key = self._theme_combo.currentData()
+        if isinstance(key, str):
+            self.theme.set_theme(key)
+            self._theme_description.setText(theme_for_key(key).description)
+
+    def _on_density_changed(self, _index: int) -> None:
+        key = self._density_combo.currentData()
+        if isinstance(key, str):
+            self.theme.set_density(key)
+
+    # ----------------------------------------------------------- preferences
+
+    def _build_preferences_card(self) -> Card:
+        card = Card(
+            "Preferences",
+            "How Pulse behaves for you",
+            theme=self.theme,
+            icon_name="user",
+            parent=self,
+        )
+
+        self._name_edit = QLineEdit(card)
+        self._name_edit.setPlaceholderText("Your name")
+        self._name_edit.setMaxLength(60)
+        self._name_edit.setMinimumWidth(170)
+        self._name_edit.returnPressed.connect(self._save_display_name)
+
+        save_name = QPushButton("Save", card)
+        save_name.setObjectName("PrimaryButton")
+        save_name.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_name.clicked.connect(self._save_display_name)
+
+        name_controls = QWidget(card)
+        name_layout = hbox(name_controls, spacing=8)
+        name_layout.addWidget(self._name_edit)
+        name_layout.addWidget(save_name)
+
+        card.add_widget(
+            _setting_row(
+                "Display name",
+                "Used for the greeting on the Command Center.",
+                name_controls,
+                card,
+            )
+        )
+        self._name_status = caption("", parent=card)
+        card.add_widget(self._name_status)
+
+        self._start_page_combo = QComboBox(card)
+        for page in NAV_PAGES:
+            self._start_page_combo.addItem(page.label, page.key)
+        self._start_page_combo.setMinimumWidth(170)
+        self._start_page_combo.currentIndexChanged.connect(self._on_start_page_changed)
+        card.add_widget(
+            _setting_row(
+                "Start page",
+                "The page Pulse opens on.",
+                self._start_page_combo,
+                card,
+            )
+        )
+
+        self._week_start_combo = QComboBox(card)
+        for label, value in WEEK_START_CHOICES:
+            self._week_start_combo.addItem(label, value)
+        self._week_start_combo.setMinimumWidth(170)
+        self._week_start_combo.currentIndexChanged.connect(self._on_week_start_changed)
+        card.add_widget(
+            _setting_row(
+                "Week starts on",
+                "Sets the first column of the weekly activity chart.",
+                self._week_start_combo,
+                card,
+            )
+        )
+
+        self._confirm_exit = QCheckBox("Ask before closing Pulse", card)
+        self._confirm_exit.toggled.connect(self._on_confirm_exit_toggled)
+        card.add_widget(
+            _setting_row(
+                "Confirm on exit",
+                "Shows a confirmation dialog when you close the window.",
+                self._confirm_exit,
+                card,
+                last=True,
+            )
+        )
+        return card
+
+    def _save_display_name(self) -> None:
+        try:
+            self._settings.set_display_name(self._name_edit.text())
+        except ValueError as exc:
+            self._name_status.setText(str(exc))
+            return
+        except PulseError as exc:
+            self._name_status.setText(exc.message)
+            logger.error("Could not save display name: %s", exc)
+            return
+        self._name_status.setText("Saved.")
+        self.profile_changed.emit()
+
+    def _on_start_page_changed(self, _index: int) -> None:
+        key = self._start_page_combo.currentData()
+        if isinstance(key, str):
+            self._settings.set_start_page(key)
+
+    def _on_week_start_changed(self, _index: int) -> None:
+        value = self._week_start_combo.currentData()
+        if isinstance(value, int):
+            self._settings.set_week_start(value)
+            self.preferences_changed.emit()
+
+    def _on_confirm_exit_toggled(self, checked: bool) -> None:
+        self._settings.set_confirm_exit(checked)
+
+    # --------------------------------------------------------------- storage
+
+    def _build_storage_card(self) -> Card:
+        card = Card(
+            "Database",
+            "Where your data lives on this device",
+            theme=self.theme,
+            icon_name="database",
+            parent=self,
+        )
+
+        self._storage_grid = QGridLayout()
+        self._storage_grid.setContentsMargins(0, 0, 0, 0)
+        self._storage_grid.setHorizontalSpacing(18)
+        self._storage_grid.setVerticalSpacing(7)
+        self._storage_grid.setColumnStretch(1, 1)
+        card.add_layout(self._storage_grid)
+
+        card.add_widget(divider(parent=card))
+
+        actions = hbox(spacing=8)
+        open_folder = QPushButton("Open data folder", card)
+        open_folder.setObjectName("GhostButton")
+        open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_folder.clicked.connect(self._open_data_folder)
+
+        compact = QPushButton("Compact database", card)
+        compact.setObjectName("GhostButton")
+        compact.setCursor(Qt.CursorShape.PointingHandCursor)
+        compact.setToolTip("Reclaims unused space. Your records are not changed.")
+        compact.clicked.connect(self._compact_database)
+
+        reset = QPushButton("Reset preferences", card)
+        reset.setObjectName("GhostButton")
+        reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset.setToolTip("Restores appearance and behaviour defaults. Your records are kept.")
+        reset.clicked.connect(self._reset_preferences)
+
+        actions.addWidget(open_folder)
+        actions.addWidget(compact)
+        actions.addWidget(reset)
+        actions.addStretch(1)
+        card.add_layout(actions)
+
+        self._storage_status = caption("", parent=card, wrap=True)
+        card.add_widget(self._storage_status)
+
+        self._refresh_storage()
+        return card
+
+    def _refresh_storage(self) -> None:
+        """Re-read database facts and repaint the key/value grid."""
+        from pulse.ui.widgets.layout_helpers import clear_layout
+
+        clear_layout(self._storage_grid)
+        info = self._data.describe()
+        rows: tuple[tuple[str, QWidget], ...] = (
+            ("Location", mono(info.path, selectable=True)),
+            ("Schema version", secondary(f"{info.schema_version} of {info.target_schema_version}")),
+            ("Migrations applied", secondary(str(info.migrations_applied))),
+            ("File size", secondary(info.size_display)),
+            ("Tables", secondary(str(info.table_count))),
+            ("Records stored", secondary(str(info.total_records))),
+        )
+        for row, (key, widget) in enumerate(rows):
+            label = styled_label(key, "InfoKey")
+            self._storage_grid.addWidget(label, row, 0, Qt.AlignmentFlag.AlignTop)
+            widget.setObjectName(widget.objectName() or "InfoValue")
+            self._storage_grid.addWidget(widget, row, 1)
+
+    def _open_data_folder(self) -> None:
+        folder = Path(str(self._data.db.path)).parent
+        if not folder.exists():
+            self._storage_status.setText(f"The folder {folder} does not exist yet.")
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        self._storage_status.setText(
+            f"Opened {folder}" if opened else f"Could not open {folder}. Copy the path above instead."
+        )
+
+    def _compact_database(self) -> None:
+        try:
+            before = self._data.db.file_size_bytes()
+            self._data.db.vacuum()
+        except PulseError as exc:
+            self._storage_status.setText(exc.message)
+            logger.error("Compacting failed: %s", exc)
+            return
+        after = self._data.db.file_size_bytes()
+        self._refresh_storage()
+        saved = max(0, before - after)
+        self._storage_status.setText(
+            f"Database compacted. {saved} bytes reclaimed." if saved else "Database compacted."
+        )
+
+    def _reset_preferences(self) -> None:
+        confirmed = QMessageBox.question(
+            self,
+            "Reset preferences",
+            "Restore the default theme, density and behaviour?\n\n"
+            "Your recorded data - activities, schedule, workouts and journal entries - "
+            "will not be touched.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if confirmed != QMessageBox.StandardButton.Yes:
+            return
+        self._settings.reset_to_defaults()
+        self.theme.set_theme(self._settings.theme_key())
+        self.theme.set_density(self._settings.density())
+        self._sync_controls()
+        self.preferences_changed.emit()
+        self._storage_status.setText("Preferences restored to defaults.")
+
+    # ----------------------------------------------------------------- about
+
+    def _build_about_card(self) -> Card:
+        card = Card(
+            "About Pulse",
+            "Build and runtime information",
+            theme=self.theme,
+            icon_name="info",
+            parent=self,
+        )
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(7)
+        grid.setColumnStretch(1, 1)
+
+        facts = (
+            ("Version", APP_VERSION),
+            ("Development stage", APP_PHASE),
+            ("Python", sys.version.split()[0]),
+            ("PySide6", pyside_version),
+            ("Qt", qVersion()),
+        )
+        for row, (key, value) in enumerate(facts):
+            grid.addWidget(styled_label(key, "InfoKey", parent=card), row, 0)
+            grid.addWidget(styled_label(value, "InfoValue", parent=card), row, 1)
+        card.add_layout(grid)
+
+        card.add_widget(
+            caption(
+                "Pulse runs entirely on this computer. It makes no network requests, and "
+                "every record stays in the local database shown above.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        return card
+
+    # ----------------------------------------------------------------- state
+
+    def _sync_controls(self) -> None:
+        """Load stored values into the controls without re-triggering writes."""
+        _select_data(self._theme_combo, self.theme.theme.key)
+        self._theme_description.setText(self.theme.theme.description)
+        _select_data(self._density_combo, self.theme.metrics.key)
+        _select_data(self._start_page_combo, self._settings.start_page())
+        _select_data(self._week_start_combo, self._settings.week_start())
+
+        self._name_edit.blockSignals(True)
+        self._name_edit.setText(self._settings.display_name())
+        self._name_edit.blockSignals(False)
+        self._name_status.setText("")
+
+        self._confirm_exit.blockSignals(True)
+        self._confirm_exit.setChecked(self._settings.confirm_exit())
+        self._confirm_exit.blockSignals(False)
+
+    def on_show(self) -> None:
+        self._sync_controls()
+        self._refresh_storage()
+        self._storage_status.setText("")
+
+
+# --------------------------------------------------------------------- helpers
+
+
+def _setting_row(
+    name: str,
+    hint: str,
+    control: QWidget,
+    parent: QWidget,
+    *,
+    last: bool = False,
+) -> QWidget:
+    """A labelled row: name and hint on the left, the control on the right."""
+    row = QWidget(parent)
+    if not last:
+        row.setObjectName("SettingRow")
+    layout = hbox(row, margins=(0, 4, 0, 10 if not last else 0), spacing=16)
+
+    text_column = vbox(spacing=2)
+    text_column.addWidget(styled_label(name, "SettingName", parent=row))
+    text_column.addWidget(styled_label(hint, "SettingHint", parent=row, wrap=True))
+    layout.addLayout(text_column, 1)
+
+    layout.addWidget(control, 0, Qt.AlignmentFlag.AlignTop)
+    sync_height_for_width(row)
+    return row
+
+
+def _select_data(combo: QComboBox, value: object) -> None:
+    """Select the item whose userData equals ``value``, muting signals."""
+    index = combo.findData(value)
+    if index < 0:
+        return
+    combo.blockSignals(True)
+    combo.setCurrentIndex(index)
+    combo.blockSignals(False)

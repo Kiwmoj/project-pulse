@@ -1,0 +1,26 @@
+"""Repository layer.
+
+Each repository owns the SQL for one table and returns validated models. The UI
+and services never write SQL; that keeps storage details replaceable and makes
+the data layer testable without Qt.
+"""
+
+from pulse.data.repositories.achievement_repository import AchievementRepository
+from pulse.data.repositories.activity_repository import ActivityRepository
+from pulse.data.repositories.base import BaseRepository
+from pulse.data.repositories.journal_repository import JournalRepository
+from pulse.data.repositories.profile_repository import UserProfileRepository
+from pulse.data.repositories.schedule_repository import ScheduleRepository
+from pulse.data.repositories.settings_repository import SettingsRepository
+from pulse.data.repositories.workout_repository import WorkoutRepository
+
+__all__ = [
+    "BaseRepository",
+    "UserProfileRepository",
+    "ScheduleRepository",
+    "ActivityRepository",
+    "WorkoutRepository",
+    "AchievementRepository",
+    "JournalRepository",
+    "SettingsRepository",
+]

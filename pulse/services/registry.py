@@ -1,0 +1,47 @@
+"""One place that builds every service and holds them together.
+
+The window and its pages need several services, and building them one by one
+at each call site is how a UI ends up owning its own wiring. The registry is
+created once during start-up and passed down; a page takes the service it
+needs from it and nothing else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from pulse.data.context import DataContext
+from pulse.services.activity_service import ActivityService
+from pulse.services.dashboard_service import DashboardService
+from pulse.services.recommendation_service import RecommendationService
+from pulse.services.schedule_service import ScheduleService
+from pulse.services.search_service import SearchService
+from pulse.services.settings_service import SettingsService
+
+
+@dataclass(frozen=True, slots=True)
+class Services:
+    """Every service the interface talks to, built once."""
+
+    data: DataContext
+    settings: SettingsService
+    dashboard: DashboardService
+    activity: ActivityService
+    schedule: ScheduleService
+    recommendations: RecommendationService
+    search: SearchService
+
+    @classmethod
+    def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
+        """Construct the full set against one open database."""
+        prefs = settings or SettingsService(data)
+        schedule = ScheduleService(data)
+        return cls(
+            data=data,
+            settings=prefs,
+            dashboard=DashboardService(data, week_start=prefs.week_start()),
+            activity=ActivityService(data),
+            schedule=schedule,
+            recommendations=RecommendationService(data, schedule),
+            search=SearchService(data),
+        )

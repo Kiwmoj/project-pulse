@@ -1,0 +1,249 @@
+"""Schema versioning and forward migrations.
+
+The database carries its version in SQLite's ``user_version`` pragma.
+:func:`migrate` applies every migration whose version is greater than the
+current one, in order, each inside its own transaction, and records it in the
+``schema_migrations`` table so the history is auditable.
+
+Adding a schema change in a later phase means appending one :class:`Migration`
+with the next version number. Existing migrations are never edited - that is
+what keeps already-installed databases upgradeable.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+from pulse.core.errors import MigrationError
+from pulse.core.logging_setup import get_logger
+from pulse.data.database import Database
+
+logger = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Migration:
+    """One forward schema change."""
+
+    version: int
+    name: str
+    statements: tuple[str, ...]
+
+
+_MIGRATION_HISTORY_TABLE = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version     INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    applied_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+)
+"""
+
+_INITIAL_SCHEMA: tuple[str, ...] = (
+    _MIGRATION_HISTORY_TABLE,
+    # ----------------------------------------------------------- user profile
+    """
+    CREATE TABLE IF NOT EXISTS user_profiles (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        display_name TEXT    NOT NULL,
+        grade_level  INTEGER,
+        birth_year   INTEGER,
+        created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+        updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(display_name)) > 0),
+        CHECK (grade_level IS NULL OR grade_level BETWEEN 6 AND 13)
+    )
+    """,
+    # --------------------------------------------------------- key/value prefs
+    """
+    CREATE TABLE IF NOT EXISTS user_settings (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    # -------------------------------------------------------- school schedule
+    """
+    CREATE TABLE IF NOT EXISTS school_schedule (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        title       TEXT    NOT NULL,
+        subject     TEXT,
+        day_of_week INTEGER NOT NULL,
+        start_time  TEXT    NOT NULL,
+        end_time    TEXT    NOT NULL,
+        location    TEXT,
+        notes       TEXT,
+        created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (day_of_week BETWEEN 0 AND 6),
+        CHECK (end_time > start_time)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_schedule_day ON school_schedule (day_of_week, start_time)",
+    # --------------------------------------------------------------- activity
+    """
+    CREATE TABLE IF NOT EXISTS activities (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        title            TEXT    NOT NULL,
+        activity_type    TEXT    NOT NULL,
+        occurred_on      TEXT    NOT NULL,
+        duration_minutes INTEGER NOT NULL DEFAULT 0,
+        intensity        TEXT    NOT NULL DEFAULT 'moderate',
+        notes            TEXT,
+        created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (duration_minutes >= 0),
+        CHECK (intensity IN ('low', 'moderate', 'high'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_activities_date ON activities (occurred_on DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_activities_type ON activities (activity_type)",
+    # --------------------------------------------------------------- workouts
+    """
+    CREATE TABLE IF NOT EXISTS workouts (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        name            TEXT    NOT NULL,
+        focus           TEXT    NOT NULL DEFAULT 'general',
+        planned_minutes INTEGER NOT NULL DEFAULT 30,
+        notes           TEXT,
+        created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (planned_minutes > 0)
+    )
+    """,
+    # ----------------------------------------------------------- achievements
+    """
+    CREATE TABLE IF NOT EXISTS achievements (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        code        TEXT    NOT NULL UNIQUE,
+        title       TEXT    NOT NULL,
+        description TEXT    NOT NULL DEFAULT '',
+        category    TEXT    NOT NULL DEFAULT 'general',
+        unlocked_at TEXT,
+        created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_achievements_unlocked ON achievements (unlocked_at)",
+    # --------------------------------------------------------------- journal
+    """
+    CREATE TABLE IF NOT EXISTS journal_entries (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_date TEXT    NOT NULL,
+        title      TEXT,
+        body       TEXT    NOT NULL,
+        mood       INTEGER,
+        created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (mood IS NULL OR mood BETWEEN 1 AND 5),
+        CHECK (length(trim(body)) > 0)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_journal_date ON journal_entries (entry_date DESC)",
+)
+
+_ADD_DISTANCE_AND_CATEGORIES: tuple[str, ...] = (
+    # Distance only makes sense for some activity types, so it stays nullable
+    # rather than defaulting to a zero that would read as a real measurement.
+    "ALTER TABLE activities ADD COLUMN distance_km REAL",
+    # Timetable entries gain a category so the calendar can colour-code them.
+    # Existing rows become 'lesson', which is what they were in practice.
+    "ALTER TABLE school_schedule ADD COLUMN category TEXT NOT NULL DEFAULT 'lesson'",
+    "CREATE INDEX IF NOT EXISTS idx_schedule_category ON school_schedule (category)",
+)
+
+#: Ordered migration chain. Append only.
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
+    Migration(
+        version=2,
+        name="activity_distance_and_schedule_categories",
+        statements=_ADD_DISTANCE_AND_CATEGORIES,
+    ),
+)
+
+TARGET_SCHEMA_VERSION: int = MIGRATIONS[-1].version
+
+
+def pending_migrations(
+    current_version: int,
+    migrations: Sequence[Migration] = MIGRATIONS,
+) -> list[Migration]:
+    """Migrations that still need to run, in application order."""
+    return sorted(
+        (m for m in migrations if m.version > current_version),
+        key=lambda m: m.version,
+    )
+
+
+def migrate(db: Database, migrations: Sequence[Migration] = MIGRATIONS) -> int:
+    """Bring ``db`` up to the newest schema version and return that version.
+
+    Raises
+    ------
+    MigrationError
+        If the database is newer than this build, if the chain has duplicate
+        or non-positive versions, or if a migration statement fails.
+    """
+    _validate_chain(migrations)
+    target = max((m.version for m in migrations), default=0)
+    current = db.schema_version
+
+    if current > target:
+        raise MigrationError(
+            "This database was created by a newer version of Pulse.",
+            detail=f"database schema v{current}, this build supports v{target}",
+        )
+
+    if current == target:
+        logger.debug("Database schema already at version %s", current)
+        return current
+
+    db.execute(_MIGRATION_HISTORY_TABLE)
+
+    for migration in pending_migrations(current, migrations):
+        logger.info("Applying migration %s (%s)", migration.version, migration.name)
+        try:
+            with db.transaction():
+                for statement in migration.statements:
+                    db.execute(statement)
+                db.execute(
+                    "INSERT OR REPLACE INTO schema_migrations (version, name) VALUES (?, ?)",
+                    (migration.version, migration.name),
+                )
+                db.set_schema_version(migration.version)
+        except MigrationError:
+            raise
+        except Exception as exc:
+            raise MigrationError(
+                "Pulse could not update its database to the required version. "
+                "Your existing data has not been changed.",
+                detail=f"migration {migration.version} ({migration.name}): {exc}",
+            ) from exc
+
+    final = db.schema_version
+    logger.info("Database schema at version %s", final)
+    return final
+
+
+def applied_migrations(db: Database) -> list[tuple[int, str, str]]:
+    """History rows as ``(version, name, applied_at)``, oldest first."""
+    if not db.table_exists("schema_migrations"):
+        return []
+    rows = db.query_all(
+        "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
+    )
+    return [(int(r["version"]), str(r["name"]), str(r["applied_at"])) for r in rows]
+
+
+def _validate_chain(migrations: Sequence[Migration]) -> None:
+    if not migrations:
+        raise MigrationError("No migrations are defined.")
+    seen: set[int] = set()
+    for migration in migrations:
+        if migration.version < 1:
+            raise MigrationError(
+                "Migration versions must start at 1.",
+                detail=f"{migration.name} has version {migration.version}",
+            )
+        if migration.version in seen:
+            raise MigrationError(
+                "Duplicate migration version detected.",
+                detail=f"version {migration.version} appears twice",
+            )
+        seen.add(migration.version)

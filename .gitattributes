@@ -1,0 +1,10 @@
+# Normalise line endings in the repository: LF stored, native in the working
+# copy. Without this, a Windows checkout rewrites every file and the first
+# diff on another machine is the whole project.
+* text=auto eol=lf
+
+# Windows needs CRLF in a batch file or it may mis-read the last line.
+*.bat text eol=crlf
+
+*.png binary
+*.ico binary

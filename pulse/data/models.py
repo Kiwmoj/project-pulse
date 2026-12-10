@@ -1,0 +1,217 @@
+"""Validated data models.
+
+Pydantic models are the contract between the database and everything above it.
+They validate on construction, so an invalid record can neither be written to
+the database nor reach the UI. Phase 1 defines the shape of each entity and the
+rules that are intrinsic to it; domain behaviour (streaks, scoring, plan
+generation) arrives with the modules that own it in later phases.
+"""
+
+from __future__ import annotations
+
+from datetime import date, time
+from sqlite3 import Row
+from typing import Any, Literal, Mapping, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from pulse.core.datetime_utils import format_time, parse_hhmm
+
+Intensity = Literal["low", "moderate", "high"]
+ActivityType = Literal[
+    "walk",
+    "run",
+    "cycle",
+    "strength",
+    "mobility",
+    "sport",
+    "study_break",
+    "other",
+]
+WorkoutFocus = Literal["general", "strength", "cardio", "mobility", "recovery"]
+ScheduleCategory = Literal["lesson", "study", "sport", "club", "exam", "other"]
+
+#: Activity types a distance can sensibly be recorded for. Everything else
+#: stores no distance at all rather than a misleading zero.
+DISTANCE_TYPES: frozenset[str] = frozenset({"walk", "run", "cycle"})
+
+
+class PulseModel(BaseModel):
+    """Base model with the conventions every Pulse record follows."""
+
+    model_config = ConfigDict(
+        extra="ignore",
+        str_strip_whitespace=True,
+        validate_assignment=True,
+    )
+
+    @classmethod
+    def from_row(cls, row: Row | Mapping[str, Any]) -> Self:
+        """Build a model from a ``sqlite3.Row`` (or any mapping)."""
+        return cls.model_validate(dict(row))
+
+    def to_row(self, *, exclude: set[str] | None = None) -> dict[str, Any]:
+        """Serialise to column values SQLite can store.
+
+        ``id`` and any field in ``exclude`` are dropped, and ``date``/``time``
+        values become ISO strings.
+        """
+        skip = {"id"} | (exclude or set())
+        data = self.model_dump(exclude=skip, mode="python")
+        return {key: _to_sql(value) for key, value in data.items()}
+
+
+def _to_sql(value: Any) -> Any:
+    if isinstance(value, time):
+        return format_time(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+class UserProfile(PulseModel):
+    """The person using this installation. Exactly one profile is active."""
+
+    id: int | None = None
+    display_name: str = Field(min_length=1, max_length=60)
+    grade_level: int | None = Field(default=None, ge=6, le=13)
+    birth_year: int | None = Field(default=None, ge=1990, le=2030)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class SchoolScheduleEntry(PulseModel):
+    """A recurring weekly commitment - a lesson, study hall or practice."""
+
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=80)
+    subject: str | None = Field(default=None, max_length=60)
+    category: ScheduleCategory = "lesson"
+    day_of_week: int = Field(ge=0, le=6, description="Monday is 0, matching date.weekday()")
+    start_time: time
+    end_time: time
+    location: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+    created_at: str | None = None
+
+    @field_validator("start_time", "end_time", mode="before")
+    @classmethod
+    def _coerce_time(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return parse_hhmm(value)
+        return value
+
+    @model_validator(mode="after")
+    def _check_order(self) -> Self:
+        if self.end_time <= self.start_time:
+            raise ValueError("end_time must be later than start_time")
+        return self
+
+    @property
+    def duration_minutes(self) -> int:
+        start = self.start_time.hour * 60 + self.start_time.minute
+        end = self.end_time.hour * 60 + self.end_time.minute
+        return end - start
+
+    @property
+    def time_range(self) -> str:
+        return f"{format_time(self.start_time)} - {format_time(self.end_time)}"
+
+    @property
+    def start_minute(self) -> int:
+        """Minutes from midnight, which is what the calendar lays out on."""
+        return self.start_time.hour * 60 + self.start_time.minute
+
+    @property
+    def end_minute(self) -> int:
+        return self.end_time.hour * 60 + self.end_time.minute
+
+    def overlaps(self, other: "SchoolScheduleEntry") -> bool:
+        """True when two entries share any minute of the same day."""
+        if self.day_of_week != other.day_of_week:
+            return False
+        return self.start_minute < other.end_minute and other.start_minute < self.end_minute
+
+
+class Activity(PulseModel):
+    """Something the student actually did: movement, sport or a study break."""
+
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=80)
+    activity_type: ActivityType = "other"
+    occurred_on: date
+    duration_minutes: int = Field(default=0, ge=0, le=1440)
+    distance_km: float | None = Field(default=None, ge=0, le=1000)
+    intensity: Intensity = "moderate"
+    notes: str | None = Field(default=None, max_length=500)
+    created_at: str | None = None
+
+    @model_validator(mode="after")
+    def _distance_only_where_it_applies(self) -> Self:
+        """Reject a distance on an activity type that cannot have one.
+
+        Storing 5 km of "strength" would put a number on the dashboard that
+        means nothing, so it is refused at the boundary instead.
+        """
+        if self.distance_km is not None and self.activity_type not in DISTANCE_TYPES:
+            raise ValueError(
+                f"distance_km cannot be recorded for a {self.activity_type} activity"
+            )
+        return self
+
+    @property
+    def supports_distance(self) -> bool:
+        return self.activity_type in DISTANCE_TYPES
+
+    @property
+    def pace_minutes_per_km(self) -> float | None:
+        """Pace, or ``None`` when there is nothing real to divide."""
+        if not self.distance_km or self.duration_minutes <= 0:
+            return None
+        return self.duration_minutes / self.distance_km
+
+
+class Workout(PulseModel):
+    """A reusable training plan. Sets and exercises arrive in a later phase."""
+
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=80)
+    focus: WorkoutFocus = "general"
+    planned_minutes: int = Field(default=30, ge=1, le=600)
+    notes: str | None = Field(default=None, max_length=1000)
+    created_at: str | None = None
+
+
+class Achievement(PulseModel):
+    """A milestone. ``unlocked_at`` is ``None`` while it is still locked."""
+
+    id: int | None = None
+    code: str = Field(min_length=1, max_length=50, pattern=r"^[a-z0-9_]+$")
+    title: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    category: str = Field(default="general", max_length=40)
+    unlocked_at: str | None = None
+    created_at: str | None = None
+
+    @property
+    def is_unlocked(self) -> bool:
+        return bool(self.unlocked_at)
+
+
+class JournalEntry(PulseModel):
+    """A reflection entry. ``mood`` is an optional 1-5 self-rating."""
+
+    id: int | None = None
+    entry_date: date
+    title: str | None = Field(default=None, max_length=80)
+    body: str = Field(min_length=1, max_length=4000)
+    mood: int | None = Field(default=None, ge=1, le=5)
+    created_at: str | None = None
+
+
+class SettingRecord(PulseModel):
+    """One persisted preference. ``value`` is JSON-encoded in storage."""
+
+    key: str = Field(min_length=1, max_length=80)
+    value: str
+    updated_at: str | None = None

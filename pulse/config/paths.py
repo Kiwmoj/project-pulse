@@ -1,0 +1,64 @@
+"""Filesystem locations used by the application.
+
+All writable application data lives under a single root directory so the
+application can be made portable, backed up, or redirected during tests by
+setting the ``PULSE_DATA_DIR`` environment variable.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from pulse.config.constants import (
+    APP_NAME,
+    DATABASE_FILENAME,
+    ENV_DATA_DIR,
+    LOG_FILENAME,
+)
+
+#: Directory of the installed ``pulse`` package (read-only resources).
+PACKAGE_ROOT: Path = Path(__file__).resolve().parent.parent
+ASSETS_DIR: Path = PACKAGE_ROOT / "assets"
+ICONS_DIR: Path = ASSETS_DIR / "icons"
+
+
+def default_data_dir() -> Path:
+    """Return the platform-appropriate writable data directory."""
+    override = os.environ.get(ENV_DATA_DIR)
+    if override:
+        return Path(override).expanduser().resolve()
+
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Local"
+        return (root / APP_NAME).resolve()
+
+    xdg = os.environ.get("XDG_DATA_HOME")
+    root = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return (root / APP_NAME.lower()).resolve()
+
+
+def database_path(data_dir: Path | None = None) -> Path:
+    return (data_dir or default_data_dir()) / DATABASE_FILENAME
+
+
+def log_dir(data_dir: Path | None = None) -> Path:
+    return (data_dir or default_data_dir()) / "logs"
+
+
+def log_path(data_dir: Path | None = None) -> Path:
+    return log_dir(data_dir) / LOG_FILENAME
+
+
+def ensure_data_dirs(data_dir: Path | None = None) -> Path:
+    """Create the data directory tree if needed and return its root."""
+    root = data_dir or default_data_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    log_dir(root).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def icon_file(name: str) -> Path:
+    """Return the path of a bundled SVG icon (``name`` without extension)."""
+    return ICONS_DIR / f"{name}.svg"

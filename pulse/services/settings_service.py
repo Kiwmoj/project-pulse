@@ -1,0 +1,131 @@
+"""User preferences, persisted locally.
+
+Every preference the UI exposes has a key, a default and a typed accessor here.
+Unknown or corrupted stored values fall back to the default rather than
+breaking start-up.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Final
+
+from pulse.core.logging_setup import get_logger
+from pulse.data.context import DataContext
+
+logger = get_logger(__name__)
+
+
+class SettingKeys:
+    """Canonical preference keys. Namespaced so the table stays readable."""
+
+    THEME: Final[str] = "appearance.theme"
+    DENSITY: Final[str] = "appearance.density"
+    START_PAGE: Final[str] = "general.start_page"
+    WEEK_START: Final[str] = "general.week_start"
+    CONFIRM_EXIT: Final[str] = "general.confirm_exit"
+    WINDOW_STATE: Final[str] = "window.state"
+
+
+DEFAULTS: Final[dict[str, Any]] = {
+    SettingKeys.THEME: "graphite",
+    SettingKeys.DENSITY: "comfortable",
+    SettingKeys.START_PAGE: "command_center",
+    SettingKeys.WEEK_START: 0,
+    SettingKeys.CONFIRM_EXIT: False,
+}
+
+DENSITIES: Final[tuple[str, ...]] = ("comfortable", "compact")
+WEEK_START_CHOICES: Final[tuple[tuple[str, int], ...]] = (("Monday", 0), ("Sunday", 6))
+
+
+class SettingsService:
+    """Typed, validated access to persisted preferences."""
+
+    def __init__(self, data: DataContext) -> None:
+        self._data = data
+        self._repo = data.settings
+
+    # ------------------------------------------------------------ appearance
+
+    def theme_key(self) -> str:
+        return self._repo.get_str(SettingKeys.THEME, DEFAULTS[SettingKeys.THEME])
+
+    def set_theme_key(self, key: str) -> None:
+        self._repo.set(SettingKeys.THEME, key)
+
+    def density(self) -> str:
+        value = self._repo.get_str(SettingKeys.DENSITY, DEFAULTS[SettingKeys.DENSITY])
+        return value if value in DENSITIES else DEFAULTS[SettingKeys.DENSITY]
+
+    def set_density(self, density: str) -> None:
+        if density not in DENSITIES:
+            raise ValueError(f"Unknown density: {density!r}")
+        self._repo.set(SettingKeys.DENSITY, density)
+
+    # --------------------------------------------------------------- general
+
+    def start_page(self) -> str:
+        return self._repo.get_str(SettingKeys.START_PAGE, DEFAULTS[SettingKeys.START_PAGE])
+
+    def set_start_page(self, page_key: str) -> None:
+        self._repo.set(SettingKeys.START_PAGE, page_key)
+
+    def week_start(self) -> int:
+        value = self._repo.get_int(SettingKeys.WEEK_START, DEFAULTS[SettingKeys.WEEK_START])
+        return value if value in {0, 6} else 0
+
+    def set_week_start(self, day_of_week: int) -> None:
+        if day_of_week not in {0, 6}:
+            raise ValueError("week_start must be 0 (Monday) or 6 (Sunday)")
+        self._repo.set(SettingKeys.WEEK_START, day_of_week)
+
+    def confirm_exit(self) -> bool:
+        return self._repo.get_bool(
+            SettingKeys.CONFIRM_EXIT, bool(DEFAULTS[SettingKeys.CONFIRM_EXIT])
+        )
+
+    def set_confirm_exit(self, enabled: bool) -> None:
+        self._repo.set(SettingKeys.CONFIRM_EXIT, bool(enabled))
+
+    # --------------------------------------------------------------- profile
+
+    def display_name(self) -> str:
+        profile = self._data.profiles.get_active()
+        return profile.display_name if profile else ""
+
+    def set_display_name(self, name: str) -> None:
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("Your name cannot be empty.")
+        self._data.profiles.set_display_name(cleaned)
+
+    # ---------------------------------------------------------- window state
+
+    def window_state(self) -> dict[str, Any]:
+        """Stored geometry, or an empty dict when there is none yet."""
+        raw = self._repo.get(SettingKeys.WINDOW_STATE, None)
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, str) and raw:
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                return {}
+            return parsed if isinstance(parsed, dict) else {}
+        return {}
+
+    def set_window_state(self, state: dict[str, Any]) -> None:
+        self._repo.set(SettingKeys.WINDOW_STATE, state)
+
+    # ------------------------------------------------------------------ bulk
+
+    def all_preferences(self) -> dict[str, Any]:
+        """Effective values for every known preference, defaults included."""
+        stored = self._repo.get_all()
+        return {key: stored.get(key, default) for key, default in DEFAULTS.items()}
+
+    def reset_to_defaults(self) -> None:
+        """Restore shipped defaults without touching recorded user data."""
+        self._repo.set_many(DEFAULTS)
+        logger.info("Preferences reset to defaults")

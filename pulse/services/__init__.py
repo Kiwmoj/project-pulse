@@ -1,0 +1,31 @@
+"""Services: the read/write API the UI talks to.
+
+Services own application logic that is not storage and not presentation. They
+accept and return plain values or dataclasses, never Qt objects, so they can be
+tested headlessly.
+"""
+
+from pulse.services.activity_service import ActivityFeed, ActivityService, FeedFilter
+from pulse.services.dashboard_service import DashboardService, DashboardSnapshot
+from pulse.services.recommendation_service import RecommendationService, Suggestion
+from pulse.services.registry import Services
+from pulse.services.schedule_service import ScheduleService, WeekSchedule
+from pulse.services.search_service import SearchResult, SearchService
+from pulse.services.settings_service import SettingKeys, SettingsService
+
+__all__ = [
+    "ActivityFeed",
+    "ActivityService",
+    "DashboardService",
+    "DashboardSnapshot",
+    "FeedFilter",
+    "RecommendationService",
+    "ScheduleService",
+    "SearchResult",
+    "SearchService",
+    "Services",
+    "SettingKeys",
+    "SettingsService",
+    "Suggestion",
+    "WeekSchedule",
+]

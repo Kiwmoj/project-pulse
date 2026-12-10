@@ -1,0 +1,9 @@
+# PULSE - runtime dependencies
+# Install with:  python -m pip install -r requirements.txt
+
+PySide6>=6.6          # desktop GUI toolkit
+pydantic>=2.6         # data validation for every stored record
+pyqtgraph>=0.13       # interactive analytics charts (Analytics module, Phase 4)
+
+# Development and testing
+pytest>=8.0
