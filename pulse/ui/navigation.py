@@ -71,6 +71,13 @@ NAV_PAGES: Final[tuple[PageSpec, ...]] = (
         icon="timer",
     ),
     PageSpec(
+        key="recovery",
+        label="Recovery",
+        title="Recovery",
+        subtitle="How you say the day is going",
+        icon="mobility",
+    ),
+    PageSpec(
         key="achievements",
         label="Achievements",
         title="Achievements",

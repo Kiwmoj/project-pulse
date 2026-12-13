@@ -15,6 +15,7 @@ from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.models import (
     Assessment,
+    CheckIn,
     FocusSession,
     Activity,
     Exercise,
@@ -325,6 +326,38 @@ def _seed_assessments(data: DataContext, day: date) -> int:
     return data.assessments.count()
 
 
+#: A fortnight of check-ins: (days back, energy, sleep, readiness, soreness,
+#: note). Not every day - a student does not answer every day, and the page
+#: has to look right when they do not.
+_CHECKINS: tuple[tuple[int, int | None, int | None, int | None, int | None, str | None], ...] = (
+    (0, 3, 3, 3, 2, "Legs fine, head busy. Exams coming."),
+    (1, 2, 2, 2, 4, "Sore from the hill session. Taking it easy."),
+    (2, 4, 4, 4, 2, None),
+    (4, 5, 4, 5, 1, "Good day."),
+    (5, 3, 3, 3, 3, None),
+    (7, 2, 1, 2, 3, "Late finishing coursework. Short walk only."),
+    (9, 4, 4, 4, 2, None),
+    (11, 3, 4, 4, 1, None),
+)
+
+
+def _seed_checkins(data: DataContext, day: date) -> int:
+    if data.checkins.count():
+        return 0
+    for offset, energy, sleep, readiness, soreness, note in _CHECKINS:
+        data.checkins.save(
+            CheckIn(
+                entry_date=day - timedelta(days=offset),
+                energy=energy,
+                sleep_quality=sleep,
+                readiness=readiness,
+                soreness=soreness,
+                notes=note,
+            )
+        )
+    return data.checkins.count()
+
+
 def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[str, int]:
     """Write a fortnight of plausible records. Returns a per-table count.
 
@@ -444,6 +477,9 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
 
     _seed_assessments(data, day)
     summary["assessments"] = data.assessments.count()
+
+    _seed_checkins(data, day)
+    summary["checkins"] = data.checkins.count()
 
     logger.info("Demo data seeded: %s", summary)
     return summary

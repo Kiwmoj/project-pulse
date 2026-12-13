@@ -11,6 +11,7 @@ from pulse.data.repositories.base import BaseRepository
 from pulse.data.repositories.exercise_repository import ExerciseRepository
 from pulse.data.repositories.exercise_set_repository import ExerciseSetRepository
 from pulse.data.repositories.assessment_repository import AssessmentRepository
+from pulse.data.repositories.checkin_repository import CheckInRepository
 from pulse.data.repositories.focus_repository import FocusSessionRepository
 from pulse.data.repositories.journal_repository import JournalRepository
 from pulse.data.repositories.level_repository import LevelMilestoneRepository
@@ -34,6 +35,7 @@ __all__ = [
     "AchievementRepository",
     "XPRepository",
     "AssessmentRepository",
+    "CheckInRepository",
     "FocusSessionRepository",
     "LevelMilestoneRepository",
     "QuestRepository",

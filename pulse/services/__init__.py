@@ -25,6 +25,11 @@ from pulse.services.quest_service import (
     QuestService,
 )
 from pulse.services.recommendation_service import RecommendationService, Suggestion
+from pulse.services.recovery_service import (
+    DayCheckIn,
+    RecoveryOverview,
+    RecoveryService,
+)
 from pulse.services.registry import Services
 from pulse.services.schedule_service import ScheduleService, WeekSchedule
 from pulse.services.search_service import SearchResult, SearchService
@@ -71,7 +76,10 @@ __all__ = [
     "QuestBoard",
     "QuestCard",
     "QuestService",
+    "DayCheckIn",
     "RecommendationService",
+    "RecoveryOverview",
+    "RecoveryService",
     "WorkloadDay",
     "ScheduleService",
     "SearchResult",

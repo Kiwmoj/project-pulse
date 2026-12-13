@@ -16,6 +16,7 @@ from pulse.services.activity_service import ActivityService
 from pulse.services.dashboard_service import DashboardService
 from pulse.services.exam_service import ExamService
 from pulse.services.quest_service import QuestService
+from pulse.services.recovery_service import RecoveryService
 from pulse.services.recommendation_service import RecommendationService
 from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
@@ -46,6 +47,7 @@ class Services:
     quests: QuestService
     study: StudyService
     exams: ExamService
+    recovery: RecoveryService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
@@ -69,4 +71,5 @@ class Services:
             quests=QuestService(data, xp),
             study=StudyService(data),
             exams=ExamService(data),
+            recovery=RecoveryService(data),
         )

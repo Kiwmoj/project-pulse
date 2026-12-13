@@ -585,3 +585,46 @@ class Assessment(PulseModel):
     @property
     def has_target(self) -> bool:
         return self.revision_target_minutes > 0
+
+
+class CheckIn(PulseModel):
+    """What the student said about one day, in their own rating.
+
+    Every field is optional: a check-in with one answer is a check-in. The
+    ratings are theirs - nothing here is measured, inferred or diagnosed, and
+    there is deliberately no combined number, because a single "readiness
+    score" built out of four self-reports would look medical and mean
+    nothing.
+    """
+
+    id: int | None = None
+    entry_date: date
+    energy: int | None = Field(default=None, ge=1, le=5)
+    sleep_quality: int | None = Field(default=None, ge=1, le=5)
+    readiness: int | None = Field(default=None, ge=1, le=5)
+    soreness: int | None = Field(default=None, ge=1, le=5)
+    notes: str | None = Field(default=None, max_length=500)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        """True when nothing at all was said."""
+        return not any(
+            (
+                self.energy,
+                self.sleep_quality,
+                self.readiness,
+                self.soreness,
+                (self.notes or "").strip(),
+            )
+        )
+
+    @property
+    def answered(self) -> int:
+        """How many of the four ratings were given."""
+        return sum(
+            1
+            for value in (self.energy, self.sleep_quality, self.readiness, self.soreness)
+            if value is not None
+        )

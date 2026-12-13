@@ -106,6 +106,7 @@ def test_implemented_pages_carry_no_phase_tag() -> None:
         "activity",
         "training",
         "study",
+        "recovery",
         "achievements",
         "settings",
     }

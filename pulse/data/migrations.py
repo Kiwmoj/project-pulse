@@ -415,6 +415,31 @@ _ADD_ASSESSMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_assessments_due ON assessments (due_on)",
 )
 
+_ADD_CHECKINS: tuple[str, ...] = (
+    # Five things the student says about their own day, and their own words
+    # beside them. Each is stored exactly as given: there is no column here
+    # for a score worked out from the others, because no such number would
+    # mean anything medical and this application does not pretend otherwise.
+    """
+    CREATE TABLE IF NOT EXISTS checkins (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_date TEXT    NOT NULL UNIQUE,
+        energy     INTEGER,
+        sleep_quality INTEGER,
+        readiness  INTEGER,
+        soreness   INTEGER,
+        notes      TEXT,
+        created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT,
+        CHECK (energy IS NULL OR energy BETWEEN 1 AND 5),
+        CHECK (sleep_quality IS NULL OR sleep_quality BETWEEN 1 AND 5),
+        CHECK (readiness IS NULL OR readiness BETWEEN 1 AND 5),
+        CHECK (soreness IS NULL OR soreness BETWEEN 1 AND 5)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_checkins_date ON checkins (entry_date)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -461,6 +486,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=10,
         name="assessments",
         statements=_ADD_ASSESSMENTS,
+    ),
+    Migration(
+        version=11,
+        name="daily_checkins",
+        statements=_ADD_CHECKINS,
     ),
 )
 

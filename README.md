@@ -5,7 +5,8 @@
 This build carries the application shell and design system, the local
 database, and five working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, **Study**, a focus timer, exams and the days they fall on, and **Achievements**, the
+library, **Study**, a focus timer, exams and the days they fall on, **Recovery**, the
+daily check-in, and **Achievements**, the
 experience, levels, achievement collection and personal quests. Analytics and
 Journal are scheduled for later phases and are represented here by honest empty
 states rather than placeholder controls.
@@ -229,6 +230,29 @@ and the assessments due — and the page says which numbers it judged on
 score and no readiness index. The suggestion for such a day is a twenty-minute
 walk, with resting instead named as a perfectly good answer.
 
+### Recovery Center
+Four questions a day — energy, sleep, how ready you feel, soreness — each one
+to five with a word beside it, plus a note. **Every answer is optional**, and
+a check-in with one answer is a check-in.
+
+Three things it deliberately does not do:
+
+- **It does not diagnose.** Nothing here names a condition or reads a rating
+  as a symptom. Where soreness is high the wording points at a person who can
+  look at it, not at an explanation.
+- **It does not score.** There is no combined readiness index, no recovery
+  percentage and no traffic light. Four self-reports averaged into one number
+  would look medical and mean nothing, so the four are shown as they were
+  given. A test asserts the overview carries no such field.
+- **It does not instruct.** Suggestions are optional, each names the answer it
+  came from ("Because you rated soreness 5 of 5"), rest is always a good
+  answer, and nothing ever tells a student to push through anything. Poor
+  sleep is answered with an early night, never with training through it;
+  feeling ready is explicitly *not* a reason to do more than planned.
+
+Days that were never answered stay blank rather than counting as zero, and
+the page says so.
+
 ### Achievements
 Experience points, the level they add up to, and the day each level arrived.
 
@@ -417,6 +441,7 @@ pulse/
 │   ├── quest_service.py        personal quests: suggesting, counting, finishing
 │   ├── study_service.py        focus sessions, the daily summary and the one nudge
 │   ├── exam_service.py         exams, deadlines, revision and the heavy days
+│   ├── recovery_service.py     the daily check-in, read back without a score
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -437,8 +462,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 25,000 lines of Python across 132 modules, plus 8,800 lines of
-tests in 25 test modules.
+Roughly 25,800 lines of Python across 135 modules, plus 9,400 lines of
+tests in 27 test modules.
 
 ---
 
@@ -448,7 +473,7 @@ tests in 25 test modules.
 python -m pytest
 ```
 
-690 tests, all passing, covering:
+722 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -475,6 +500,8 @@ python -m pytest
 | Study: the clock written as it runs, interrupted sessions, paused time, the daily summary, no XP for studying | `test_study_service.py` |
 | Study page: starting, pausing, the break, ending early, closing the window mid-session, the exams section | `test_study_interface.py` |
 | Exams: countdowns, revision windows, targets the student set, heavy days, the timetable left untouched | `test_exam_service.py` |
+| Check-ins: storing, correcting, clearing an answer, no combined score, no instruction to push through | `test_recovery_service.py` |
+| Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.

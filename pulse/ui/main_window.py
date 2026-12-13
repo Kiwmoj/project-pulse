@@ -32,6 +32,7 @@ from pulse.ui.pages.achievements_page import AchievementsPage
 from pulse.ui.pages.activity_page import ActivityPage
 from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
+from pulse.ui.pages.recovery_page import RecoveryPage
 from pulse.ui.pages.schedule_page import SchedulePage
 from pulse.ui.pages.settings_page import SettingsPage
 from pulse.ui.pages.study_page import StudyPage
@@ -154,6 +155,10 @@ class MainWindow(QMainWindow):
             return page
         if spec.key == "study":
             page = StudyPage(spec, self._theme, self._services, parent=self)
+            page.data_changed.connect(self._on_records_changed)
+            return page
+        if spec.key == "recovery":
+            page = RecoveryPage(spec, self._theme, self._services, parent=self)
             page.data_changed.connect(self._on_records_changed)
             return page
         if spec.key == "achievements":
