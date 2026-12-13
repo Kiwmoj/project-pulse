@@ -30,6 +30,14 @@ ActivityType = Literal[
     "other",
 ]
 WorkoutFocus = Literal["general", "strength", "cardio", "mobility", "recovery"]
+MuscleGroup = Literal[
+    "full_body",
+    "legs",
+    "push",
+    "pull",
+    "core",
+    "cardio",
+]
 ScheduleCategory = Literal["lesson", "study", "sport", "club", "exam", "other"]
 
 #: Activity types a distance can sensibly be recorded for. Everything else
@@ -232,6 +240,9 @@ class WorkoutExercise(PulseModel):
     load_note: str | None = Field(default=None, max_length=40)
     rest_seconds: int | None = Field(default=None, ge=0, le=3600)
     notes: str | None = Field(default=None, max_length=300)
+    #: The catalogue entry this row names, where it names one. A plan written
+    #: before the catalogue existed keeps its own name and links to nothing.
+    exercise_id: int | None = None
     created_at: str | None = None
 
     @property
@@ -299,3 +310,60 @@ class SettingRecord(PulseModel):
     key: str = Field(min_length=1, max_length=80)
     value: str
     updated_at: str | None = None
+
+
+class Exercise(PulseModel):
+    """One movement in the catalogue, named once and reused.
+
+    A plan's rows and a session's logged sets both point here, which is what
+    makes "how has my squat gone" a question with an answer: two plans that
+    happen to spell an exercise the same way are otherwise unrelated.
+    """
+
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=80)
+    muscle_group: MuscleGroup = "full_body"
+    #: What it needs, in the student's own words: "Dumbbells", "Pull-up bar".
+    equipment: str | None = Field(default=None, max_length=60)
+    notes: str | None = Field(default=None, max_length=300)
+    created_at: str | None = None
+
+
+class ExerciseSet(PulseModel):
+    """One set actually performed, inside one recorded session.
+
+    Reps and weight are both optional: a bodyweight set has no weight, and a
+    set held for time has no reps. Neither is filled with a zero, because a
+    zero here would read as "lifted nothing", not as "not measured".
+    """
+
+    id: int | None = None
+    activity_id: int | None = None
+    exercise_id: int | None = None
+    #: Kept beside the link so deleting a catalogue entry clears the link
+    #: without erasing the record of having done the movement.
+    exercise_name: str = Field(min_length=1, max_length=80)
+    position: int = Field(default=0, ge=0, le=200)
+    set_number: int = Field(default=1, ge=1, le=100)
+    reps: int | None = Field(default=None, ge=0, le=1000)
+    weight_kg: float | None = Field(default=None, ge=0, le=1000)
+    notes: str | None = Field(default=None, max_length=200)
+    created_at: str | None = None
+
+    @property
+    def volume_kg(self) -> float | None:
+        """Weight moved in this set, or ``None`` when it cannot be worked out."""
+        if self.weight_kg is None or self.reps is None:
+            return None
+        return self.weight_kg * self.reps
+
+    @property
+    def summary(self) -> str:
+        """``8 x 20 kg``, ``8 reps`` or ``20 kg`` - whatever was recorded."""
+        if self.reps is not None and self.weight_kg is not None:
+            return f"{self.reps} x {self.weight_kg:g} kg"
+        if self.reps is not None:
+            return f"{self.reps} {'rep' if self.reps == 1 else 'reps'}"
+        if self.weight_kg is not None:
+            return f"{self.weight_kg:g} kg"
+        return "recorded"

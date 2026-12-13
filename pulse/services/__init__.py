@@ -12,6 +12,14 @@ from pulse.services.registry import Services
 from pulse.services.schedule_service import ScheduleService, WeekSchedule
 from pulse.services.search_service import SearchResult, SearchService
 from pulse.services.settings_service import SettingKeys, SettingsService
+from pulse.services.strength_service import (
+    Catalogue,
+    CatalogueEntry,
+    CatalogueFilter,
+    LoggedSession,
+    Progression,
+    StrengthService,
+)
 from pulse.services.training_service import (
     PlanFilter,
     PlanLibrary,
@@ -41,6 +49,12 @@ __all__ = [
     "SettingKeys",
     "SettingsService",
     "Suggestion",
+    "Catalogue",
+    "CatalogueEntry",
+    "CatalogueFilter",
+    "LoggedSession",
+    "Progression",
+    "StrengthService",
     "TrainingPlan",
     "TrainingService",
     "TreadmillOverview",

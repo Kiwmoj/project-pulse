@@ -369,6 +369,34 @@ def test_the_treadmill_section_fits_the_window(populated_window, qt_app, width) 
     assert clipped == []
 
 
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_strength_section_fits_the_window(populated_window, qt_app, width) -> None:
+    """The catalogue rows and the progression chart have to reflow too."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("training")
+    _settle(qt_app)
+
+    page = populated_window._pages["training"]  # noqa: SLF001
+    page._on_section("strength")  # noqa: SLF001
+    _settle(qt_app)
+    assert page.section == "strength"
+    catalogue = page._catalogue  # noqa: SLF001
+    assert catalogue is not None
+    assert catalogue.has_entries, "the demo records include logged sets"
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+
+    clipped = [
+        (label.objectName(), label.text()[:40])
+        for label in page._strength_host.findChildren(QLabel)  # noqa: SLF001
+        if label.isVisible()
+        and label.wordWrap()
+        and label.heightForWidth(label.width()) > label.height()
+    ]
+    assert clipped == []
+
+
 # ------------------------------------------------------------- the reflowing grid
 
 

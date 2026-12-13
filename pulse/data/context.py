@@ -21,6 +21,8 @@ from pulse.data.repositories import (
     ScheduleRepository,
     SettingsRepository,
     UserProfileRepository,
+    ExerciseRepository,
+    ExerciseSetRepository,
     WorkoutExerciseRepository,
     WorkoutRepository,
 )
@@ -66,6 +68,8 @@ class DataContext:
         self.activities = ActivityRepository(db)
         self.workouts = WorkoutRepository(db)
         self.workout_exercises = WorkoutExerciseRepository(db)
+        self.exercises = ExerciseRepository(db)
+        self.exercise_sets = ExerciseSetRepository(db)
         self.achievements = AchievementRepository(db)
         self.journal = JournalRepository(db)
 

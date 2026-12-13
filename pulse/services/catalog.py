@@ -148,3 +148,41 @@ INTENSITY_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Moderate", "moderate"),
     ("High", "high"),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MuscleGroupInfo:
+    """One part of the body a catalogue exercise works.
+
+    Deliberately coarse. A student writing down "Goblet squat" wants to find
+    it again under legs, not to pick between quadriceps and glutes, and a
+    finer list would invite a precision the records do not have.
+    """
+
+    key: str
+    label: str
+    icon: str
+    color_role: str
+
+
+MUSCLE_GROUPS: Final[tuple[MuscleGroupInfo, ...]] = (
+    MuscleGroupInfo("full_body", "Full body", "layers", "hue_slate"),
+    MuscleGroupInfo("legs", "Legs", "walk", "hue_teal"),
+    MuscleGroupInfo("push", "Push", "training", "hue_amber"),
+    MuscleGroupInfo("pull", "Pull", "route", "hue_violet"),
+    MuscleGroupInfo("core", "Core", "target", "hue_rose"),
+    MuscleGroupInfo("cardio", "Cardio", "run", "hue_blue"),
+)
+
+_MUSCLE_BY_KEY: Final[dict[str, MuscleGroupInfo]] = {
+    info.key: info for info in MUSCLE_GROUPS
+}
+
+MUSCLE_GROUP_CHOICES: Final[tuple[tuple[str, str], ...]] = tuple(
+    (info.label, info.key) for info in MUSCLE_GROUPS
+)
+
+
+def muscle_group(key: str | None) -> MuscleGroupInfo:
+    """Look up a muscle group, falling back to ``full_body``."""
+    return _MUSCLE_BY_KEY.get(key or "", _MUSCLE_BY_KEY["full_body"])

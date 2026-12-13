@@ -116,7 +116,8 @@ slot to add one at that day and time. Categories — lesson, study, sport, club,
 exam, other — each carry their own colour.
 
 ### Training
-Two sections, picked at the top of the page: **Plans** and **Treadmill**.
+Three sections, picked at the top of the page: **Plans**, **Treadmill** and
+**Strength**.
 
 #### Plans
 The plan library. A plan is built once — a name, what kind of session it is, a
@@ -125,11 +126,12 @@ sets, reps, load, rest and a cue — and reordered, edited or deleted from the
 same form. Search across plan names, descriptions and exercise names, filter
 by type, and sort by name, newest, last used or duration.
 
-**Starting a plan records an ordinary activity**, through the same form the
-Activity page uses: the session lands in the one feed and the one weekly chart
-rather than in a parallel history, and it carries the plan's id, so each plan
-shows how many sessions it has produced, when it was last used and how long
-they averaged. That is the only thing the page claims about use. There is no
+**Starting a plan records an ordinary activity**: the session lands in the one
+feed and the one weekly chart rather than in a parallel history, and it carries
+the plan's id, so each plan shows how many sessions it has produced, when it was
+last used and how long they averaged. A plan that lists exercises opens the
+session logger below, with its sets ready to confirm; one that only names a
+duration opens the quick activity form, because there would be nothing to log. That is the only thing the page claims about use. There is no
 adherence percentage and no plan streak, because no record backs one; a plan
 that has never been started says exactly that. An activity that merely happens
 to share a plan's name is not counted as a use of it.
@@ -145,6 +147,37 @@ a period with nothing in it is drawn empty rather than filled in to make the
 line continuous. Sessions can be recorded, edited and deleted here, and they
 are ordinary activities, so they also appear in the feed, the weekly chart and
 the search.
+
+#### Strength
+A shared catalogue of movements, and what was actually lifted of each. An
+exercise is named once — with the group it works, the equipment it needs and a
+note — and every plan and every session can then point at that one entry, which
+is what makes a movement chartable at all: "Goblet squat" written into two
+plans is the same movement only by coincidence of spelling, while a catalogue
+entry is that movement, once. The catalogue can be searched, filtered by group
+and sorted by name, group, last logged or most logged.
+
+A session is logged set by set: the reps and the weight of each, with a rest
+timer beside them. **A set with no weight on it is a bodyweight set, not a
+zero-kilogram one**, and that difference survives all the way to the figures —
+press-ups contribute sets and reps but no weight moved, and a carry measured in
+metres contributes no repetitions. Starting a plan fills the rows in from its
+prescription as a starting point; every number stays editable, and a set that
+was not done is removed rather than left standing. The session itself is an
+ordinary activity, so it appears in the feed, the weekly chart and the search
+like any other.
+
+The progression chart plots the heaviest set of each day a movement was
+logged, oldest on the left. Only days with a record become points: the line
+between them is a reading aid, not a claim about the days in between, and
+nothing is interpolated. A movement logged only at bodyweight has no line and
+says so rather than drawing a flat one. **Nothing here estimates** — there is
+no one-rep-max formula, no projected total and no suggestion to add weight,
+because those are models of a body rather than records of one.
+
+Removing a catalogue entry keeps the sets already logged against it — those
+happened — and clears only the link; the confirmation says so, naming how many
+sets are affected, before anything is removed.
 
 Deleting a plan removes its exercises but keeps the sessions it produced —
 those happened — and the confirmation says so before anything is removed.
@@ -184,15 +217,22 @@ blocking it, because timetables genuinely overlap.
   history. Migrations run in order, each in its own transaction, and a failure
   leaves the database on its previous version.
 * Pydantic models for `UserProfile`, `SchoolSchedule`, `Activity`, `Workout`,
-  `WorkoutExercise`, `Achievement`, `JournalEntry` and `UserSettings`, so an
-  invalid record can reach neither the database nor the interface.
+  `WorkoutExercise`, `Exercise`, `ExerciseSet`, `Achievement`, `JournalEntry`
+  and `UserSettings`, so an invalid record can reach neither the database nor
+  the interface.
 * A repository per table, returning validated models; the UI writes no SQL.
 * Services sit between the two and hold the logic that is not about pixels:
   the feed and its filters, the week layout and its free gaps, the plan
-  library and the use its plans have had, the recommendation rules, and
-  search. They import no Qt, which is why they can be tested directly.
+  library and the use its plans have had, the treadmill's totals and records,
+  the exercise catalogue and what has been lifted of each, the recommendation
+  rules, and search. They import no Qt, which is why they can be tested directly.
 * A session recorded from a plan carries that plan's id, which is how use is
   counted; deleting a plan clears the link rather than deleting the session.
+* Logged sets hang off the activity they happened in and cascade with it, and
+  they keep the movement's name beside the catalogue link, so removing a
+  catalogue entry clears the link without erasing the record of having done it.
+* An activity and its sets are written in one transaction: either the session
+  lands whole or it does not land at all.
 
 ### Settings
 Appearance (theme, density), preferences (display name, start page, week
@@ -240,6 +280,7 @@ pulse/
 │   ├── schedule_service.py     the week, overlap layout and free gaps
 │   ├── training_service.py     the plan library and the use plans have had
 │   ├── treadmill_service.py    treadmill totals, records and trends
+│   ├── strength_service.py     exercise catalogue, logged sets, progression
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -260,8 +301,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 14,300 lines of Python across 104 modules, plus 3,600 lines of tests
-in 16 test modules.
+Roughly 18,000 lines of Python across 113 modules, plus 4,800 lines of
+tests in 17 test modules.
 
 ---
 
@@ -271,7 +312,7 @@ in 16 test modules.
 python -m pytest
 ```
 
-390 tests, all passing, covering:
+436 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -290,7 +331,8 @@ python -m pytest
 | Feed page, dialogs and validation, calendar clicks, transitions | `test_interface_redesign.py` |
 | Plan library, filters, usage counted from activities, atomic saves | `test_training_service.py` |
 | Treadmill totals, personal records, weekly and monthly trends | `test_treadmill_service.py` |
-| Training page, its two sections, plan and exercise forms, treadmill records | `test_training_interface.py` |
+| Exercise catalogue, logged sets, progression, atomic session writes | `test_strength_service.py` |
+| Training page, its three sections, plan, exercise and session forms, treadmill records, the strength lab | `test_training_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

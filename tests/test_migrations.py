@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pulse.core.errors import MigrationError
+from pulse.core.errors import DatabaseError, MigrationError
 from pulse.data.database import Database
 from pulse.data.migrations import (
     MIGRATIONS,
@@ -26,6 +26,8 @@ EXPECTED_TABLES = {
     "workout_exercises",
     "achievements",
     "journal_entries",
+    "exercises",
+    "exercise_sets",
     "schema_migrations",
 }
 
@@ -149,3 +151,74 @@ def test_an_older_database_keeps_its_records_through_the_chain(tmp_path: Path) -
         ]
     finally:
         db.close()
+
+
+def test_the_exercise_catalogue_arrives_with_its_own_table(
+    memory_db: Database,
+) -> None:
+    columns = set(memory_db.column_names("exercises"))
+    assert {"name", "muscle_group", "equipment", "notes"} <= columns
+
+
+def test_a_plan_row_can_point_at_a_catalogue_entry(memory_db: Database) -> None:
+    """Migration 5 links the two without disturbing the rows already there."""
+    assert "exercise_id" in memory_db.column_names("workout_exercises")
+
+
+def test_logged_sets_hang_off_an_activity(memory_db: Database) -> None:
+    columns = set(memory_db.column_names("exercise_sets"))
+    assert {"activity_id", "exercise_name", "set_number", "reps", "weight_kg"} <= columns
+
+
+def test_a_plan_written_before_the_catalogue_keeps_its_exercises(
+    tmp_path: Path,
+) -> None:
+    """The new column is nullable, so an older plan upgrades untouched."""
+    db = Database(tmp_path / "plans.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:3])
+        db.execute(
+            "INSERT INTO workouts (name, focus, planned_minutes) VALUES (?, ?, ?)",
+            ("Full body base", "strength", 45),
+        )
+        db.execute(
+            "INSERT INTO workout_exercises (workout_id, position, name) "
+            "VALUES (?, ?, ?)",
+            (1, 0, "Goblet squat"),
+        )
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+        rows = db.query_all("SELECT name, exercise_id FROM workout_exercises")
+        assert [(row["name"], row["exercise_id"]) for row in rows] == [
+            ("Goblet squat", None)
+        ]
+    finally:
+        db.close()
+
+
+def test_a_name_is_unique_in_the_catalogue_whatever_its_case(
+    memory_db: Database,
+) -> None:
+    """The database enforces it too, not only the repository above it."""
+    memory_db.execute("INSERT INTO exercises (name) VALUES (?)", ("Bench press",))
+    with pytest.raises(DatabaseError):
+        memory_db.execute("INSERT INTO exercises (name) VALUES (?)", ("bench PRESS",))
+
+
+def test_removing_an_activity_removes_the_sets_logged_against_it(
+    memory_db: Database,
+) -> None:
+    """A set belongs to its session; nothing is left pointing at a gap."""
+    memory_db.execute(
+        "INSERT INTO activities (title, activity_type, occurred_on, "
+        "duration_minutes, intensity) VALUES (?, ?, ?, ?, ?)",
+        ("Lower body", "strength", "2026-03-10", 45, "high"),
+    )
+    memory_db.execute(
+        "INSERT INTO exercise_sets (activity_id, exercise_name, set_number, reps) "
+        "VALUES (?, ?, ?, ?)",
+        (1, "Goblet squat", 1, 8),
+    )
+    memory_db.execute("DELETE FROM activities WHERE id = 1")
+    assert memory_db.query_all("SELECT id FROM exercise_sets") == []

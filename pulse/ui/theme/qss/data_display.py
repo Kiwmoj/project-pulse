@@ -158,6 +158,33 @@ QSS = r'''
 #ExerciseNote   { font-size: ${fs_caption}px; color: $text_muted; }
 #ExerciseScroll, #ExerciseScroll > QWidget > QWidget { background-color: transparent; border: none; }
 
+/* ========================== strength lab ========================= */
+#RestTimer {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: ${radius_md}px;
+}
+#TimerReadout {
+    color: $text_primary;
+    font-size: ${fs_display}px;
+    font-weight: 700;
+}
+#TimerReadout[state="done"] { color: $accent; }
+#SetRow {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: ${radius_sm}px;
+}
+#SetNumber {
+    color: $text_muted;
+    font-size: ${fs_micro}px;
+    font-weight: 700;
+    min-width: 22px;
+    qproperty-alignment: AlignCenter;
+}
+#SetSummary { font-size: ${fs_caption}px; color: $text_secondary; }
+#CatalogueGroup { font-size: ${fs_caption}px; color: $text_muted; }
+
 /* ============================= calendar =========================== */
 #CalendarHeader {
     background-color: $surface;

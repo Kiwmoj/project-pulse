@@ -51,5 +51,13 @@ class RecordNotFoundError(RepositoryError):
     """A record was requested by identifier but does not exist."""
 
 
+class DuplicateRecordError(RepositoryError):
+    """A record was written that an existing one already stands for.
+
+    Carries a message meant to be read by the student, because the interface
+    shows it on the field that caused it rather than translating it again.
+    """
+
+
 class ValidationError(PulseError):
     """User-supplied or stored data failed validation."""

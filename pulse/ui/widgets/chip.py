@@ -113,12 +113,21 @@ class FilterChip(QPushButton):
         count: int | None = None,
         parent: QWidget | None = None,
     ) -> None:
-        label = text if count is None else f"{text}  {count}"
-        super().__init__(label, parent)
+        super().__init__(_chip_label(text, count), parent)
         self.value = value
+        self._label = text
         self.setObjectName("FilterChip")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         # A click must not leave a focus ring that reads as "selected".
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+
+    def set_count(self, count: int | None) -> None:
+        """Show a new tally beside the label, or none at all."""
+        self.setText(_chip_label(self._label, count))
+
+
+def _chip_label(text: str, count: int | None) -> str:
+    """``Legs  4`` when there is a tally, and just ``Legs`` when there is not."""
+    return text if count is None else f"{text}  {count}"

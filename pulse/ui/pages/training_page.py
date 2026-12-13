@@ -12,17 +12,25 @@ words: a library with no plans at all, and a filter that matches none of them.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Final
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
 from pulse.core.datetime_utils import format_duration, format_relative_date
-from pulse.core.errors import PulseError
+from pulse.core.errors import DuplicateRecordError, PulseError
 from pulse.core.logging_setup import get_logger
-from pulse.data.models import Activity, Workout, WorkoutExercise
-from pulse.services.catalog import WORKOUT_FOCUSES
+from pulse.data.models import Activity, Exercise, Workout, WorkoutExercise
+from pulse.services.catalog import MUSCLE_GROUPS, WORKOUT_FOCUSES
 from pulse.services.registry import Services
+from pulse.services.strength_service import (
+    CATALOGUE_SORT_CHOICES,
+    Catalogue,
+    CatalogueEntry,
+    CatalogueFilter,
+    LoggedSession,
+)
 from pulse.services.treadmill_service import (
     TREADMILL_TYPE,
     TreadmillOverview,
@@ -35,17 +43,25 @@ from pulse.services.training_service import (
     TrainingPlan,
 )
 from pulse.ui.dialogs.activity_dialog import ActivityDialog
+from pulse.ui.dialogs.catalogue_dialog import CatalogueDialog
 from pulse.ui.dialogs.confirm import confirm
 from pulse.ui.dialogs.plan_dialog import PlanDialog
+from pulse.ui.dialogs.session_dialog import SessionDialog
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.activity_row import ActivityRow
 from pulse.ui.widgets.card import Card
-from pulse.ui.widgets.charts import TrendChart, series_caption
+from pulse.ui.widgets.charts import (
+    ProgressionChart,
+    TrendChart,
+    progression_caption,
+    series_caption,
+)
 from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.flow_row import FlowRow
+from pulse.ui.widgets.icon_button import IconButton
 from pulse.ui.widgets.labels import caption, styled_label
 from pulse.ui.widgets.layout_helpers import clear_layout, hbox, vbox
 from pulse.ui.widgets.plan_card import PlanCard
@@ -61,10 +77,13 @@ logger = get_logger(__name__)
 #: The sections this page holds. Plans is the one it opens on.
 PLANS: Final[str] = "plans"
 TREADMILL: Final[str] = "treadmill"
+STRENGTH: Final[str] = "strength"
 SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Plans", PLANS),
     ("Treadmill", TREADMILL),
+    ("Strength", STRENGTH),
 )
+SECTIONS: Final[frozenset[str]] = frozenset({PLANS, TREADMILL, STRENGTH})
 
 #: The grains the treadmill trend can be read at.
 GRAIN_CHOICES: Final[tuple[tuple[str, str], ...]] = (
@@ -94,6 +113,10 @@ class TrainingPage(BasePage):
         self._overview: TreadmillOverview | None = None
         self._section: str = PLANS
         self._grain_key: str = "week"
+        self._catalogue: Catalogue | None = None
+        self._catalogue_filter = CatalogueFilter()
+        self._focus_entry_id: int | None = None
+        self._group_chips: list[FilterChip] = []
         self._chips: list[FilterChip] = []
 
         self._build_static()
@@ -108,6 +131,7 @@ class TrainingPage(BasePage):
         """Re-read everything on the page and redraw it."""
         self._reload_plans()
         self._reload_treadmill()
+        self._reload_strength()
 
     def _reload_plans(self) -> None:
         """Re-read the library with the current filter and redraw it."""
@@ -123,6 +147,11 @@ class TrainingPage(BasePage):
         )
         self._render_treadmill(self._overview)
 
+    def _reload_strength(self) -> None:
+        """Re-read the exercise catalogue and the set log, and redraw."""
+        self._catalogue = self._services.strength.catalogue(self._catalogue_filter)
+        self._render_strength(self._catalogue)
+
     # ------------------------------------------------------------- sections
 
     def _on_section(self, key: str) -> None:
@@ -130,17 +159,20 @@ class TrainingPage(BasePage):
 
     def _show_section(self, key: str) -> None:
         """Swap which section is on screen. Only one is ever built up."""
-        self._section = key if key in {PLANS, TREADMILL} else PLANS
-        plans = self._section == PLANS
-        self._plans_host.setVisible(plans)
-        self._treadmill_host.setVisible(not plans)
-        # "Create plan" belongs to the library, not to a treadmill session.
-        self._create.setVisible(plans)
+        self._section = key if key in SECTIONS else PLANS
+        self._plans_host.setVisible(self._section == PLANS)
+        self._treadmill_host.setVisible(self._section == TREADMILL)
+        self._strength_host.setVisible(self._section == STRENGTH)
+        # "Create plan" belongs to the library, not to a recorded session.
+        self._create.setVisible(self._section == PLANS)
         self._sections.set_current(self._section)
-        if plans:
-            self._sync_controls(self._library) if self._library else None
-        else:
+
+        if self._section == PLANS and self._library is not None:
+            self._sync_controls(self._library)
+        elif self._section == TREADMILL:
             self._describe_treadmill(self._overview)
+        elif self._section == STRENGTH:
+            self._describe_strength(self._catalogue)
 
     @property
     def section(self) -> str:
@@ -194,6 +226,30 @@ class TrainingPage(BasePage):
         self._treadmill_host = QWidget(self)
         self._treadmill_layout = vbox(self._treadmill_host, margins=0, spacing=gap)
         self.add_widget(self._treadmill_host)
+
+        self._strength_host = QWidget(self)
+        self._strength_layout = vbox(self._strength_host, margins=0, spacing=gap)
+
+        self._strength_figures_host = QFrame(self._strength_host)
+        self._strength_figures_layout = vbox(
+            self._strength_figures_host, margins=0, spacing=0
+        )
+        self._strength_layout.addWidget(self._strength_figures_host)
+
+        self._strength_actions = self._build_strength_actions()
+        self._strength_layout.addWidget(self._strength_actions)
+
+        # Built once, not on every reload: rebuilding it would destroy the
+        # search box the student is typing into.
+        self._strength_toolbar = self._build_catalogue_toolbar()
+        self._strength_layout.addWidget(self._strength_toolbar)
+
+        self._strength_body = QFrame(self._strength_host)
+        self._strength_body_layout = vbox(
+            self._strength_body, margins=0, spacing=self.theme.metrics.card_gap
+        )
+        self._strength_layout.addWidget(self._strength_body)
+        self.add_widget(self._strength_host)
 
         self.add_stretch()
         self._show_section(PLANS)
@@ -593,6 +649,488 @@ class TrainingPage(BasePage):
         self.reload()
         self.data_changed.emit()
 
+    # ----------------------------------------------------- strength section
+
+    def _render_strength(self, catalogue: Catalogue | None) -> None:
+        """Draw the strength lab from the catalogue and the set log."""
+        clear_layout(self._strength_figures_layout)
+        clear_layout(self._strength_body_layout)
+        if catalogue is None:
+            return
+
+        nothing_at_all = catalogue.is_empty and not catalogue.summary.has_records
+        self._strength_actions.setVisible(not nothing_at_all)
+        self._strength_toolbar.setVisible(not nothing_at_all)
+        if nothing_at_all:
+            self._strength_body_layout.addWidget(self._no_strength_yet())
+            return
+
+        self._strength_figures_layout.addWidget(self._strength_figures(catalogue))
+        self._sync_catalogue_controls(catalogue)
+        self._strength_body_layout.addWidget(self._catalogue_card(catalogue))
+
+        progression = self._strength_progression(catalogue)
+        if progression is not None:
+            self._strength_body_layout.addWidget(progression)
+
+        sessions = self._services.strength.sessions()
+        if sessions:
+            self._strength_body_layout.addWidget(self._strength_sessions(sessions))
+
+    def _no_strength_yet(self) -> QWidget:
+        card = Card(theme=self.theme, parent=self)
+        card.add_widget(
+            EmptyState(
+                "Nothing in the strength lab yet",
+                "Name the movements you do once, then log what you actually "
+                "lifted each session - the sets, the reps and the weight. "
+                "Those logs are what the progression chart reads; nothing is "
+                "estimated from a plan.",
+                theme=self.theme,
+                icon_name="training",
+                bullets=(
+                    "An exercise named once can be used by every plan",
+                    "A session is recorded as an ordinary activity",
+                    "A rest timer runs while you log",
+                ),
+                action_text="Add your first exercise",
+                on_action=self._add_exercise,
+                parent=card,
+            )
+        )
+        return card
+
+    def _strength_figures(self, catalogue: Catalogue) -> QWidget:
+        summary = catalogue.summary
+        tiles: list[QWidget] = [
+            StatTile(
+                "Exercises",
+                str(summary.exercises),
+                hint="In your catalogue",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Sessions",
+                str(summary.sessions) if summary.sessions else "-",
+                hint="With sets logged",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Sets",
+                str(summary.sets) if summary.sets else "-",
+                hint="Logged in all",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Weight moved",
+                f"{summary.volume_kg:g} kg" if summary.volume_kg else "-",
+                hint="Where reps and weight were both recorded",
+                theme=self.theme,
+                parent=self,
+            ),
+        ]
+        return build_responsive_grid(
+            tiles,
+            columns=len(tiles),
+            min_item_width=180,
+            gap=self.theme.metrics.grid_gap,
+            parent=self,
+        )
+
+    def _build_strength_actions(self) -> QWidget:
+        host = QFrame(self._strength_host)
+        row = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=host)
+        vbox(host, margins=0, spacing=0).addWidget(row)
+
+        log = QPushButton("Log a session", host)
+        log.setObjectName("PrimaryButton")
+        log.setCursor(Qt.CursorShape.PointingHandCursor)
+        log.clicked.connect(lambda: self._log_session())
+        row.add_widget(log)
+
+        add = QPushButton("Add exercise", host)
+        add.setObjectName("GhostButton")
+        add.setCursor(Qt.CursorShape.PointingHandCursor)
+        add.clicked.connect(self._add_exercise)
+        row.add_widget(add)
+        return host
+
+    def _build_catalogue_toolbar(self) -> QWidget:
+        bar = QFrame(self._strength_host)
+        bar.setObjectName("Toolbar")
+        padding = self.theme.metrics.card_padding - 4
+        layout = vbox(bar, margins=padding, spacing=11)
+
+        self._catalogue_search = SearchField(
+            self.theme, placeholder="Search exercises", parent=bar
+        )
+        self._catalogue_search.setMinimumWidth(180)
+        self._catalogue_search.query_changed.connect(self._on_catalogue_search)
+        layout.addWidget(self._catalogue_search)
+
+        controls = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=bar)
+        self._catalogue_sort = SegmentedControl(
+            CATALOGUE_SORT_CHOICES, current="name", parent=bar
+        )
+        self._catalogue_sort.changed.connect(self._on_catalogue_sort)
+        controls.add_widget(self._catalogue_sort)
+        layout.addWidget(controls)
+
+        chips = FlowRow(horizontal_spacing=7, vertical_spacing=7, parent=bar)
+        chips.add_widget(styled_label("WORKS", "ToolbarLabel"))
+        for info in MUSCLE_GROUPS:
+            chip = FilterChip(info.label, value=info.key)
+            chip.setToolTip(f"Show only {info.label.lower()} exercises")
+            chip.clicked.connect(
+                lambda _checked=False, key=info.key: self._on_catalogue_group(key)
+            )
+            chips.add_widget(chip)
+            self._group_chips.append(chip)
+
+        self._catalogue_clear = QPushButton("Clear filters")
+        self._catalogue_clear.setObjectName("LinkButton")
+        self._catalogue_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._catalogue_clear.clicked.connect(self._on_catalogue_clear)
+        chips.add_widget(self._catalogue_clear)
+        layout.addWidget(chips)
+        return bar
+
+    def _sync_catalogue_controls(self, catalogue: Catalogue) -> None:
+        """Bring the static toolbar back in step with what was just read."""
+        counts = self._services.strength.group_counts()
+        for chip in self._group_chips:
+            count = counts.get(chip.value, 0)
+            chip.set_count(count or None)
+            chip.setEnabled(count > 0 or chip.value in catalogue.filter.groups)
+            chip.setChecked(chip.value in catalogue.filter.groups)
+        self._catalogue_clear.setVisible(catalogue.filter.is_narrowed)
+        self._catalogue_sort.set_current(catalogue.filter.sort)
+
+    def _catalogue_card(self, catalogue: Catalogue) -> QWidget:
+        if not catalogue.has_entries:
+            card = Card(theme=self.theme, parent=self)
+            card.add_widget(
+                EmptyState(
+                    "Nothing matches these filters",
+                    f"You have {catalogue.total_stored} "
+                    f"{'exercise' if catalogue.total_stored == 1 else 'exercises'} "
+                    "saved, but none of them match what you have selected.",
+                    theme=self.theme,
+                    icon_name="filter",
+                    action_text="Clear filters",
+                    on_action=self._on_catalogue_clear,
+                    parent=card,
+                )
+            )
+            return card
+
+        shown = len(catalogue.entries)
+        card = Card(
+            "Exercises",
+            f"{shown} of {catalogue.total_stored}"
+            if shown < catalogue.total_stored
+            else ("One movement" if shown == 1 else f"{shown} movements"),
+            theme=self.theme,
+            icon_name="list",
+            parent=self,
+        )
+        for entry in catalogue.entries:
+            card.add_widget(self._catalogue_row(entry, parent=card))
+        return card
+
+    def _catalogue_row(self, entry: CatalogueEntry, *, parent: QWidget) -> QWidget:
+        row = QFrame(parent)
+        row.setObjectName("ExerciseRow")
+        layout = hbox(row, margins=(12, 9, 12, 9), spacing=10)
+
+        words = QWidget(row)
+        words.setMinimumWidth(200)
+        column = vbox(words, margins=0, spacing=2)
+        column.addWidget(styled_label(entry.name, "ExerciseName", parent=words))
+
+        detail = entry.group_label
+        if entry.equipment:
+            detail += f"  -  {entry.equipment}"
+        column.addWidget(styled_label(detail, "CatalogueGroup", parent=words))
+        layout.addWidget(words, 1)
+
+        figures = FlowRow(horizontal_spacing=16, vertical_spacing=4, parent=row)
+        figures.yield_width_to_neighbours()
+        usage = entry.usage
+        if usage.has_been_used:
+            figures.add_widget(
+                _figure(str(usage.sets), "Sets", self.theme, parent=figures)
+            )
+            if usage.heaviest_kg is not None:
+                figures.add_widget(
+                    _figure(
+                        f"{usage.heaviest_kg:g} kg", "Heaviest", self.theme, parent=figures
+                    )
+                )
+            if usage.last_used is not None:
+                figures.add_widget(
+                    _figure(
+                        format_relative_date(usage.last_used),
+                        "Last",
+                        self.theme,
+                        parent=figures,
+                    )
+                )
+        else:
+            figures.add_widget(
+                styled_label("Not logged yet", "ExerciseNote", parent=figures)
+            )
+        layout.addWidget(figures, 0, Qt.AlignmentFlag.AlignTop)
+
+        if entry.id is not None and usage.has_been_used:
+            chart = IconButton(
+                "analytics",
+                self.theme,
+                tooltip=f"Show how {entry.name} has gone",
+                parent=row,
+            )
+            chart.clicked.connect(
+                lambda _checked=False, entry_id=entry.id: self._show_progression(entry_id)
+            )
+            layout.addWidget(chart)
+
+        edit = IconButton(
+            "edit", self.theme, tooltip=f"Edit {entry.name}", parent=row
+        )
+        edit.clicked.connect(
+            lambda _checked=False, entry_id=entry.id: self._edit_exercise(entry_id)
+        )
+        layout.addWidget(edit)
+
+        remove = IconButton(
+            "trash",
+            self.theme,
+            tooltip=f"Remove {entry.name} from the catalogue",
+            danger=True,
+            parent=row,
+        )
+        remove.clicked.connect(
+            lambda _checked=False, entry_id=entry.id: self._delete_exercise(entry_id)
+        )
+        layout.addWidget(remove)
+        return row
+
+    def _strength_progression(self, catalogue: Catalogue) -> QWidget | None:
+        """The chart for whichever movement is in focus, if any has been logged."""
+        used = [entry for entry in catalogue.entries if entry.usage.has_been_used]
+        if not used:
+            return None
+        # Whichever movement the student asked to see, and failing that the
+        # one there is most of: the movement that happens to come first
+        # alphabetically is rarely the one worth opening on.
+        chosen = next(
+            (entry for entry in used if entry.id == self._focus_entry_id),
+            max(used, key=_most_logged),
+        )
+        if chosen.id is None:
+            return None
+        progression = self._services.strength.progression(chosen.id)
+        if progression is None or progression.is_empty:
+            return None
+
+        card = Card(
+            f"{chosen.name} over time",
+            "The heaviest set of each day it was logged",
+            theme=self.theme,
+            icon_name="analytics",
+            parent=self,
+        )
+        if progression.has_weights:
+            chart = ProgressionChart(self.theme, parent=card)
+            chart.set_progression(progression)
+            card.add_widget(chart)
+        card.add_widget(caption(progression_caption(progression), parent=card, wrap=True))
+        return card
+
+    def _strength_sessions(self, sessions: tuple[LoggedSession, ...]) -> QWidget:
+        card = Card(
+            "Logged sessions",
+            "The most recent, with what was done in them",
+            theme=self.theme,
+            icon_name="clipboard-check",
+            parent=self,
+        )
+        for logged in sessions:
+            card.add_widget(self._session_row(logged, parent=card))
+        return card
+
+    def _session_row(self, logged: LoggedSession, *, parent: QWidget) -> QWidget:
+        row = QFrame(parent)
+        row.setObjectName("ExerciseRow")
+        layout = hbox(row, margins=(12, 9, 12, 9), spacing=10)
+
+        words = QWidget(row)
+        words.setMinimumWidth(220)
+        column = vbox(words, margins=0, spacing=2)
+        column.addWidget(
+            styled_label(logged.activity.title, "ExerciseName", parent=words)
+        )
+        detail = (
+            f"{format_relative_date(logged.activity.occurred_on)}"
+            f"  -  {', '.join(logged.exercise_names)}"
+        )
+        column.addWidget(styled_label(detail, "ExerciseDetail", parent=words, wrap=True))
+        layout.addWidget(words, 1)
+
+        figures = FlowRow(horizontal_spacing=16, vertical_spacing=4, parent=row)
+        figures.yield_width_to_neighbours()
+        figures.add_widget(
+            _figure(str(logged.set_count), "Sets", self.theme, parent=figures)
+        )
+        if logged.volume_kg is not None:
+            figures.add_widget(
+                _figure(f"{logged.volume_kg:g} kg", "Moved", self.theme, parent=figures)
+            )
+        layout.addWidget(figures, 0, Qt.AlignmentFlag.AlignTop)
+
+        edit = IconButton(
+            "edit", self.theme, tooltip="Edit this session", parent=row
+        )
+        edit.clicked.connect(
+            lambda _checked=False, logged_id=logged.activity.id: self._edit_logged(logged_id)
+        )
+        layout.addWidget(edit)
+        return row
+
+    def _describe_strength(self, catalogue: Catalogue | None) -> None:
+        if catalogue is None or not catalogue.summary.has_records:
+            self._header.set_description(
+                "Name the movements you do, and log what you actually lifted."
+            )
+            return
+        summary = catalogue.summary
+        sentence = (
+            f"{summary.sets} {'set' if summary.sets == 1 else 'sets'} logged "
+            f"across {summary.sessions} "
+            f"{'session' if summary.sessions == 1 else 'sessions'}"
+        )
+        if summary.volume_kg:
+            sentence += f", {summary.volume_kg:g} kg moved in all"
+        self._header.set_description(sentence + ".")
+
+    # ----------------------------------------------- strength filters
+
+    def _on_catalogue_search(self, text: str) -> None:
+        self._catalogue_filter = self._catalogue_filter.with_search(text)
+        self._reload_strength()
+
+    def _on_catalogue_sort(self, sort: str) -> None:
+        self._catalogue_filter = self._catalogue_filter.with_sort(sort)
+        self._reload_strength()
+
+    def _on_catalogue_group(self, key: str) -> None:
+        self._catalogue_filter = self._catalogue_filter.with_group_toggled(key)
+        self._reload_strength()
+
+    def _on_catalogue_clear(self) -> None:
+        self._catalogue_filter = self._catalogue_filter.cleared()
+        self._catalogue_search.clear()
+        self._reload_strength()
+
+    def _show_progression(self, entry_id: int) -> None:
+        self._focus_entry_id = entry_id
+        self._reload_strength()
+
+    # ------------------------------------------------- strength edits
+
+    def _add_exercise(self) -> None:
+        self._open_catalogue_dialog(None)
+
+    def _edit_exercise(self, entry_id: int) -> None:
+        entry = self._services.strength.entry(entry_id)
+        if entry is not None:
+            self._open_catalogue_dialog(entry.exercise)
+
+    def _open_catalogue_dialog(self, exercise: Exercise | None) -> None:
+        dialog = CatalogueDialog(self.theme, exercise=exercise, parent=self)
+        while dialog.exec():
+            try:
+                self._services.strength.save_exercise(dialog.result_exercise())
+            except DuplicateRecordError as clash:
+                dialog.show_name_problem(str(clash))
+                continue
+            except PulseError as error:
+                self._show_error("That exercise could not be saved", error)
+                return
+            self._reload_strength()
+            self.data_changed.emit()
+            return
+
+    def _delete_exercise(self, entry_id: int) -> None:
+        entry = self._services.strength.entry(entry_id)
+        if entry is None:
+            return
+        logged = entry.usage.sets
+        body = f'"{entry.name}" will be removed from your exercises.'
+        if logged:
+            body += (
+                f" The {logged} {'set' if logged == 1 else 'sets'} you have "
+                "already logged stay in your history; they simply stop "
+                "pointing at a catalogue entry."
+            )
+        if not confirm(
+            self.theme,
+            title="Remove this exercise?",
+            body=body,
+            confirm_text="Remove exercise",
+            danger=True,
+            parent=self,
+        ):
+            return
+        try:
+            self._services.strength.delete_exercise(entry_id)
+        except PulseError as error:
+            self._show_error("That exercise could not be removed", error)
+            return
+        if self._focus_entry_id == entry_id:
+            self._focus_entry_id = None
+        self._reload_strength()
+        self.data_changed.emit()
+
+    def _log_session(self, plan: TrainingPlan | None = None) -> None:
+        dialog = SessionDialog(
+            self.theme,
+            plan=plan,
+            catalogue=self._services.data.exercises.list_all(),
+            parent=self,
+        )
+        if not dialog.exec():
+            return
+        self._save_session(dialog)
+
+    def _edit_logged(self, activity_id: int) -> None:
+        logged = self._services.strength.session_for(activity_id)
+        if logged is None:
+            return
+        dialog = SessionDialog(
+            self.theme,
+            session=logged,
+            catalogue=self._services.data.exercises.list_all(),
+            parent=self,
+        )
+        if not dialog.exec():
+            return
+        self._save_session(dialog)
+
+    def _save_session(self, dialog: SessionDialog) -> None:
+        try:
+            self._services.strength.log_session(
+                dialog.result_activity(), dialog.result_sets()
+            )
+        except PulseError as error:
+            self._show_error("That session could not be saved", error)
+            return
+        self.reload()
+        self.data_changed.emit()
+
     # --------------------------------------------------------------- filters
 
     def _on_search(self, text: str) -> None:
@@ -709,10 +1247,20 @@ class TrainingPage(BasePage):
     # ------------------------------------------------------------- recording
 
     def _start(self, plan_id: int) -> None:
-        """Record a session of a plan, through the ordinary activity form."""
+        """Record a session of a plan.
+
+        A plan with exercises on it opens the session logger, so the sets can
+        be written down as they are done; a plan that only names a duration
+        opens the ordinary activity form, because there would be nothing to
+        log. Either way one activity is recorded, through the same service.
+        """
         plan = self._services.training.plan(plan_id)
         if plan is None:
             return
+        if plan.has_exercises:
+            self._log_session(plan)
+            return
+
         start = self._services.training.start(plan)
         if start is None:  # pragma: no cover - a stored plan always has an id
             return
@@ -743,3 +1291,17 @@ class TrainingPage(BasePage):
 
 
 __all__ = ["TrainingPage"]
+
+
+def _figure(value: str, label: str, theme: ThemeManager, *, parent: QWidget) -> QWidget:
+    """A value over its label, used along the right of a catalogue row."""
+    holder = QWidget(parent)
+    column = vbox(holder, margins=0, spacing=1)
+    column.addWidget(styled_label(value, "PlanStatValue", parent=holder))
+    column.addWidget(styled_label(label, "PlanStatLabel", parent=holder))
+    return holder
+
+
+def _most_logged(entry: CatalogueEntry) -> tuple[int, date]:
+    """Sort key: the most sets, and the most recent of those if it is a tie."""
+    return (entry.usage.sets, entry.usage.last_used or date.min)

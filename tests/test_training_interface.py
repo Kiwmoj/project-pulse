@@ -15,20 +15,24 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.data.context import DataContext
-from pulse.data.models import Activity, Workout, WorkoutExercise
+from pulse.data.models import Activity, Exercise, ExerciseSet, Workout, WorkoutExercise
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.services.training_service import TrainingService
 from pulse.ui.dialogs.activity_dialog import ActivityDialog
+from pulse.ui.dialogs.catalogue_dialog import CatalogueDialog
 from pulse.ui.dialogs.exercise_dialog import ExerciseDialog
 from pulse.ui.dialogs.plan_dialog import PlanDialog
+from pulse.ui.dialogs.session_dialog import SessionDialog
 from pulse.ui.main_window import MainWindow
 from pulse.ui.pages.training_page import TrainingPage
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.activity_row import ActivityRow
+from pulse.ui.widgets.charts import ProgressionChart
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.exercise_row import ExerciseRow
 from pulse.ui.widgets.plan_card import PlanCard
+from pulse.ui.widgets.rest_timer import RestTimer
 
 TODAY = date(2026, 3, 11)
 
@@ -383,12 +387,13 @@ def test_the_exercise_dialog_round_trips_an_existing_exercise(theme: ThemeManage
 # --------------------------------------------------------- starting a plan
 
 
-def test_starting_a_plan_opens_the_activity_form_already_filled_in(
+def test_starting_a_plan_with_exercises_opens_the_session_logger(
     window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A plan that lists exercises has sets worth writing down."""
     page = _training_page(window)
-    opened: list[ActivityDialog] = []
-    monkeypatch.setattr(ActivityDialog, "exec", lambda self: opened.append(self) or 0)
+    opened: list[SessionDialog] = []
+    monkeypatch.setattr(SessionDialog, "exec", lambda self: opened.append(self) or 0)
 
     card = next(c for c in page.findChildren(PlanCard) if c.plan.name == "Full body base")
     start = next(
@@ -398,12 +403,40 @@ def test_starting_a_plan_opens_the_activity_form_already_filled_in(
     )
     start.click()
 
-    assert opened, "the button must open the activity form"
+    assert opened, "the button must open the session logger"
     dialog = opened[0]
     assert dialog._title.text() == "Full body base"  # noqa: SLF001
     assert dialog._type.currentData() == "strength"  # noqa: SLF001
     assert dialog._duration.value() == 45  # noqa: SLF001
     assert dialog._workout_id == _plan_id(trained, "Full body base")  # noqa: SLF001
+
+    # The plan's exercises arrive as rows to confirm, not as a record.
+    assert [block.exercise_name for block in dialog._blocks] == [  # noqa: SLF001
+        "Goblet squat",
+        "Press-up",
+        "Farmer carry",
+    ]
+    # Three prescribed sets of 8-12 become three rows starting at 8.
+    squat = dialog._blocks[0]  # noqa: SLF001
+    assert len(squat.rows) == 3
+    assert [row.recorded_reps for row in squat.rows] == [8, 8, 8]
+    assert [row.recorded_weight for row in squat.rows] == [None, None, None]
+
+
+def test_starting_a_plan_without_exercises_opens_the_activity_form(
+    window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There would be no sets to log, so the quick form is the right one."""
+    page = _training_page(window)
+    opened: list[ActivityDialog] = []
+    monkeypatch.setattr(ActivityDialog, "exec", lambda self: opened.append(self) or 0)
+
+    page._start(_plan_id(trained, "Easy aerobic"))  # noqa: SLF001
+
+    assert opened, "the button must open the activity form"
+    dialog = opened[0]
+    assert dialog._title.text() == "Easy aerobic"  # noqa: SLF001
+    assert dialog._workout_id == _plan_id(trained, "Easy aerobic")  # noqa: SLF001
 
 
 def test_a_session_recorded_from_a_plan_lands_in_the_activity_feed(
@@ -414,11 +447,11 @@ def test_a_session_recorded_from_a_plan_lands_in_the_activity_feed(
     plan_id = _plan_id(trained, "Full body base")
     before = trained.activities.count()
 
-    def record(self: ActivityDialog) -> int:
+    def record(self: SessionDialog) -> int:
         self._duration.setValue(50)  # noqa: SLF001
         return 1
 
-    monkeypatch.setattr(ActivityDialog, "exec", record)
+    monkeypatch.setattr(SessionDialog, "exec", record)
     page._start(plan_id)  # noqa: SLF001
 
     assert trained.activities.count() == before + 1
@@ -440,7 +473,7 @@ def test_a_recorded_session_shows_up_on_the_plan_that_produced_it(
     page = _training_page(window)
     plan_id = _plan_id(trained, "Evening mobility")
 
-    monkeypatch.setattr(ActivityDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(SessionDialog, "exec", lambda self: 1)
     page._start(plan_id)  # noqa: SLF001
 
     card = next(c for c in page.findChildren(PlanCard) if c.plan.id == plan_id)
@@ -458,7 +491,7 @@ def test_cancelling_the_activity_form_records_nothing(
 ) -> None:
     page = _training_page(window)
     before = trained.activities.count()
-    monkeypatch.setattr(ActivityDialog, "exec", lambda self: 0)
+    monkeypatch.setattr(SessionDialog, "exec", lambda self: 0)
     page._start(_plan_id(trained, "Full body base"))  # noqa: SLF001
     assert trained.activities.count() == before
 
@@ -719,3 +752,227 @@ def test_opening_a_plan_from_search_returns_to_the_plans_section(
     page.reveal_record(_plan_id(trained, "Evening mobility"))
     assert page.section == "plans"
     assert page._plans_host.isVisibleTo(page)  # noqa: SLF001
+
+
+# ------------------------------------------------------------- the strength lab
+
+
+def _strength_section(window: MainWindow) -> TrainingPage:
+    page = _training_page(window)
+    page._on_section("strength")  # noqa: SLF001
+    return page
+
+
+def _log(page: TrainingPage, day: date, name: str, weight: float | None, sets: int = 3) -> None:
+    """Record a session through the page's own service, as the dialog does."""
+    page._services.strength.log_session(  # noqa: SLF001
+        Activity(
+            title="Lower body",
+            activity_type="strength",
+            occurred_on=day,
+            duration_minutes=45,
+        ),
+        [
+            ExerciseSet(exercise_name=name, set_number=number, reps=8, weight_kg=weight)
+            for number in range(1, sets + 1)
+        ],
+    )
+
+
+def test_the_strength_lab_starts_empty_and_says_how_to_begin(
+    window: MainWindow,
+) -> None:
+    page = _strength_section(window)
+    assert page.section == "strength"
+
+    states = [
+        state
+        for state in page._strength_host.findChildren(EmptyState)  # noqa: SLF001
+        if state.isVisibleTo(page)
+    ]
+    assert len(states) == 1
+    text = _text_of(states[0])
+    assert "Nothing in the strength lab yet" in text
+    # It must not pretend a figure exists before anything was logged.
+    assert "0 kg" not in text
+
+
+def test_adding_an_exercise_puts_it_in_the_catalogue(
+    window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = _strength_section(window)
+
+    def fill(self: CatalogueDialog) -> int:
+        self._name.setText("Back squat")  # noqa: SLF001
+        index = self._group.findData("legs")  # noqa: SLF001
+        self._group.setCurrentIndex(index)  # noqa: SLF001
+        self._equipment.setText("Barbell")  # noqa: SLF001
+        return 1
+
+    monkeypatch.setattr(CatalogueDialog, "exec", fill)
+    page._add_exercise()  # noqa: SLF001
+
+    stored = trained.exercises.list_all()
+    assert [(entry.name, entry.muscle_group, entry.equipment) for entry in stored] == [
+        ("Back squat", "legs", "Barbell")
+    ]
+    assert "Back squat" in _text_of(page._strength_host)  # noqa: SLF001
+
+
+def test_a_name_already_in_the_catalogue_is_refused_on_the_form(
+    window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The student is told on the field, not by a lost second entry."""
+    page = _strength_section(window)
+    trained.exercises.add(Exercise(name="Back squat"))
+
+    problems: list[str] = []
+    attempts: list[int] = []
+
+    def fill(self: CatalogueDialog) -> int:
+        attempts.append(1)
+        if len(attempts) > 1:  # the dialog reopens; give up the second time
+            return 0
+        self._name.setText("back SQUAT")  # noqa: SLF001
+        return 1
+
+    monkeypatch.setattr(CatalogueDialog, "exec", fill)
+    monkeypatch.setattr(
+        CatalogueDialog, "show_name_problem", lambda self, message: problems.append(message)
+    )
+    page._add_exercise()  # noqa: SLF001
+
+    assert trained.exercises.count() == 1
+    assert problems and "already in your exercises" in problems[0]
+
+
+def test_logging_a_session_shows_its_sets_and_what_was_moved(
+    window: MainWindow, trained: DataContext
+) -> None:
+    page = _strength_section(window)
+    _log(page, TODAY, "Back squat", 40.0)
+    page.reload()
+
+    text = _text_of(page._strength_host)  # noqa: SLF001
+    assert "Back squat" in text
+    assert "960 kg" in text, "3 sets x 8 reps x 40 kg"
+    assert trained.exercises.count() == 1, "the movement joined the catalogue"
+
+
+def test_a_bodyweight_session_reports_no_weight_rather_than_zero(
+    window: MainWindow,
+) -> None:
+    page = _strength_section(window)
+    _log(page, TODAY, "Press-up", None)
+    page.reload()
+
+    text = _text_of(page._strength_host)  # noqa: SLF001
+    assert "Press-up" in text
+    assert "0 kg" not in text
+
+
+def test_the_progression_chart_appears_once_there_is_something_to_plot(
+    window: MainWindow,
+) -> None:
+    page = _strength_section(window)
+    for offset, weight in ((14, 40.0), (7, 42.5), (0, 45.0)):
+        _log(page, TODAY - timedelta(days=offset), "Back squat", weight)
+    page.reload()
+
+    charts = [
+        chart
+        for chart in page._strength_host.findChildren(ProgressionChart)  # noqa: SLF001
+        if chart.isVisibleTo(page)
+    ]
+    assert len(charts) == 1
+    assert "Heaviest set so far 45 kg" in _text_of(page._strength_host)  # noqa: SLF001
+
+
+def test_a_movement_with_no_weights_plots_nothing_and_says_so(
+    window: MainWindow,
+) -> None:
+    page = _strength_section(window)
+    _log(page, TODAY, "Press-up", None)
+    page.reload()
+
+    assert not page._strength_host.findChildren(ProgressionChart)  # noqa: SLF001
+    assert "No weights were recorded" in _text_of(page._strength_host)  # noqa: SLF001
+
+
+def test_filtering_the_catalogue_narrows_it_without_losing_the_rest(
+    window: MainWindow, trained: DataContext
+) -> None:
+    page = _strength_section(window)
+    trained.exercises.add(Exercise(name="Back squat", muscle_group="legs"))
+    trained.exercises.add(Exercise(name="Press-up", muscle_group="push"))
+    page.reload()
+
+    page._on_catalogue_group("legs")  # noqa: SLF001
+    text = _text_of(page._strength_host)  # noqa: SLF001
+    assert "Back squat" in text
+    assert "Press-up" not in text
+    assert trained.exercises.count() == 2, "filtering must not delete anything"
+
+    page._on_catalogue_clear()  # noqa: SLF001
+    assert "Press-up" in _text_of(page._strength_host)  # noqa: SLF001
+
+
+def test_removing_an_exercise_keeps_the_sets_already_logged(
+    window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = _strength_section(window)
+    _log(page, TODAY, "Back squat", 40.0)
+    page.reload()
+    entry_id = trained.exercises.by_name("Back squat").id
+
+    monkeypatch.setattr(
+        "pulse.ui.pages.training_page.confirm", lambda *args, **kwargs: True
+    )
+    page._delete_exercise(entry_id)  # noqa: SLF001
+
+    assert trained.exercises.count() == 0
+    # The session and its sets are still there; only the link is gone.
+    assert trained.activities.count() == 1
+    kept = trained.exercise_sets.list_for_activity(trained.activities.list_recent(1)[0].id)
+    assert [one.exercise_name for one in kept] == ["Back squat"] * 3
+    assert all(one.exercise_id is None for one in kept)
+
+
+def test_the_rest_timer_counts_down_and_stops(theme: ThemeManager) -> None:
+    """It says the rest is up and stops, rather than starting anything."""
+    timer = RestTimer(theme, seconds=3)
+    finished: list[bool] = []
+    timer.finished.connect(lambda: finished.append(True))
+
+    timer.start()
+    assert timer.running
+    for _ in range(3):
+        timer.tick()
+
+    assert timer.remaining == 0
+    assert not timer.running
+    assert finished == [True]
+
+
+def test_editing_a_logged_session_changes_it_rather_than_adding_another(
+    window: MainWindow, trained: DataContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = _strength_section(window)
+    _log(page, TODAY, "Back squat", 40.0)
+    page.reload()
+    activity_id = trained.activities.list_recent(1)[0].id
+
+    def heavier(self: SessionDialog) -> int:
+        assert [block.exercise_name for block in self._blocks] == ["Back squat"]  # noqa: SLF001
+        assert len(self._blocks[0].rows) == 3  # noqa: SLF001
+        for row in self._blocks[0].rows:  # noqa: SLF001
+            row.weight.setValue(45.0)
+        return 1
+
+    monkeypatch.setattr(SessionDialog, "exec", heavier)
+    page._edit_logged(activity_id)  # noqa: SLF001
+
+    assert trained.activities.count() == 1, "editing must not add a second session"
+    stored = trained.exercise_sets.list_for_activity(activity_id)
+    assert len(stored) == 3
+    assert {one.weight_kg for one in stored} == {45.0}

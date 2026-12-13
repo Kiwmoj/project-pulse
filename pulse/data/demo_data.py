@@ -16,6 +16,8 @@ from pulse.data.context import DataContext
 from pulse.data.models import (
     Achievement,
     Activity,
+    Exercise,
+    ExerciseSet,
     JournalEntry,
     SchoolScheduleEntry,
     UserProfile,
@@ -58,9 +60,40 @@ _ACTIVITY_PLAN: tuple[
     (3, "Football practice", "sport", 75, "high", None, None),
     (3, "Study break walk", "study_break", 10, "low", None, None),
     (4, "Easy cycle", "cycle", 28, "moderate", 11.8, None),
+    (4, "Lower body", "strength", 40, "moderate", None, None),
     (5, "Treadmill steady", "treadmill", 40, "moderate", 7.5, 1.5),
     (6, "Long run", "run", 52, "high", 10.4, None),
 )
+
+#: ``(name, muscle group, equipment)`` for the shared exercise catalogue.
+_EXERCISES: tuple[tuple[str, str, str | None], ...] = (
+    ("Goblet squat", "legs", "Kettlebell"),
+    ("Romanian deadlift", "legs", "Dumbbells"),
+    ("Press-up", "push", None),
+    ("Single-arm row", "pull", "Kettlebell"),
+    ("Farmer carry", "full_body", "Kettlebells"),
+)
+
+#: What each seeded strength session holds, keyed by the activity's title:
+#: ``(exercise, sets, reps, weight)``. ``None`` reps means the movement is not
+#: counted in repetitions - a carry is measured in metres - and ``None`` weight
+#: means bodyweight, which is not the same as nought kilograms.
+_STRENGTH_LOG: dict[str, tuple[tuple[str, int, int | None, float | None], ...]] = {
+    "Strength session": (
+        ("Goblet squat", 3, 8, 16.0),
+        ("Press-up", 3, 12, None),
+        ("Single-arm row", 3, 10, 16.0),
+    ),
+    "Lower body": (
+        ("Romanian deadlift", 3, 8, 24.0),
+        ("Goblet squat", 2, 10, 14.0),
+        ("Farmer carry", 3, None, 32.0),
+    ),
+}
+
+#: Added to the weights above for each week newer than the oldest seeded one,
+#: so the progression chart has something to show.
+_WEEKLY_STEP_KG: float = 2.0
 
 #: ``(name, focus, planned minutes, description, exercises)`` where each
 #: exercise is ``(name, sets, reps, load, rest seconds)``; ``None`` means the
@@ -121,6 +154,41 @@ _ACHIEVEMENTS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("reflective", "Reflective", "Write ten journal entries.", "mindset", False),
     ("recovery_first", "Recovery First", "Log four recovery sessions.", "recovery", False),
 )
+
+
+def _seed_logged_sets(data: DataContext, day: date) -> None:
+    """Attach sets to the strength activities already written above.
+
+    These hang off the activities themselves rather than adding new ones, so
+    the sessions a developer sees in the feed are the same sessions the
+    strength lab reads. The oldest week uses the lighter weights and each
+    newer week adds a little, which is what makes a progression to look at.
+    """
+    entries = {
+        exercise.name: exercise.id for exercise in data.exercises.list_all()
+    }
+    seeded_from = day - timedelta(days=_SEED_WEEKS * 7 + 7)
+    for activity in data.activities.list_between(seeded_from, day):
+        prescription = _STRENGTH_LOG.get(activity.title)
+        if prescription is None or activity.id is None:
+            continue
+        weeks_old = (day - activity.occurred_on).days // 7
+        step = (_SEED_WEEKS - 1 - weeks_old) * _WEEKLY_STEP_KG
+        logged: list[ExerciseSet] = []
+        for position, (exercise_name, sets, reps, weight) in enumerate(prescription):
+            for number in range(1, sets + 1):
+                logged.append(
+                    ExerciseSet(
+                        activity_id=activity.id,
+                        exercise_id=entries.get(exercise_name),
+                        exercise_name=exercise_name,
+                        position=position,
+                        set_number=number,
+                        reps=reps,
+                        weight_kg=None if weight is None else weight + step,
+                    )
+                )
+        data.exercise_sets.replace_for_activity(activity.id, logged)
 
 
 def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[str, int]:
@@ -206,6 +274,15 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
             )
     summary["workouts"] = data.workouts.count()
     summary["workout_exercises"] = data.workout_exercises.count()
+
+    if data.exercises.count() == 0:
+        for exercise_name, group, equipment in _EXERCISES:
+            data.exercises.add(
+                Exercise(name=exercise_name, muscle_group=group, equipment=equipment)
+            )
+        _seed_logged_sets(data, day)
+    summary["exercises"] = data.exercises.count()
+    summary["exercise_sets"] = data.exercise_sets.count()
 
     if data.achievements.count() == 0:
         for code, title, description, category, unlocked in _ACHIEVEMENTS:

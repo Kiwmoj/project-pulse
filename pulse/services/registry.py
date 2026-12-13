@@ -17,6 +17,7 @@ from pulse.services.recommendation_service import RecommendationService
 from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
 from pulse.services.settings_service import SettingsService
+from pulse.services.strength_service import StrengthService
 from pulse.services.training_service import TrainingService
 from pulse.services.treadmill_service import TreadmillService
 
@@ -30,6 +31,7 @@ class Services:
     dashboard: DashboardService
     activity: ActivityService
     schedule: ScheduleService
+    strength: StrengthService
     training: TrainingService
     treadmill: TreadmillService
     recommendations: RecommendationService
@@ -46,6 +48,7 @@ class Services:
             dashboard=DashboardService(data, week_start=prefs.week_start()),
             activity=ActivityService(data),
             schedule=schedule,
+            strength=StrengthService(data),
             training=TrainingService(data),
             treadmill=TreadmillService(data),
             recommendations=RecommendationService(data, schedule),

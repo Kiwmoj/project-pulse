@@ -194,6 +194,59 @@ _ADD_TREADMILL_INCLINE: tuple[str, ...] = (
 )
 
 
+_ADD_STRENGTH_LAB: tuple[str, ...] = (
+    # The shared exercise catalogue. A plan's rows name an exercise in free
+    # text today, which is fine for writing a plan but cannot be charted:
+    # "Goblet squat" in one plan and in another are the same movement only by
+    # coincidence of spelling. A catalogue entry is that movement, once.
+    """
+    CREATE TABLE IF NOT EXISTS exercises (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        name         TEXT    NOT NULL COLLATE NOCASE,
+        muscle_group TEXT    NOT NULL DEFAULT 'full_body',
+        equipment    TEXT,
+        notes        TEXT,
+        created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(name)) > 0),
+        UNIQUE (name)
+    )
+    """,
+    # A plan row may point at the catalogue. Nullable, and ON DELETE SET NULL,
+    # because a plan written before the catalogue existed is still a plan: it
+    # keeps its own name and simply has no entry behind it.
+    "ALTER TABLE workout_exercises ADD COLUMN exercise_id INTEGER "
+    "REFERENCES exercises (id) ON DELETE SET NULL",
+    "CREATE INDEX IF NOT EXISTS idx_workout_exercises_entry "
+    "ON workout_exercises (exercise_id)",
+    # What was actually lifted, set by set, against the session it happened in.
+    # exercise_name is kept beside the link so deleting a catalogue entry
+    # clears the link without erasing the history of having done it.
+    """
+    CREATE TABLE IF NOT EXISTS exercise_sets (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        activity_id   INTEGER NOT NULL REFERENCES activities (id) ON DELETE CASCADE,
+        exercise_id   INTEGER REFERENCES exercises (id) ON DELETE SET NULL,
+        exercise_name TEXT    NOT NULL,
+        position      INTEGER NOT NULL DEFAULT 0,
+        set_number    INTEGER NOT NULL DEFAULT 1,
+        reps          INTEGER,
+        weight_kg     REAL,
+        notes         TEXT,
+        created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(exercise_name)) > 0),
+        CHECK (position >= 0),
+        CHECK (set_number >= 1),
+        CHECK (reps IS NULL OR reps >= 0),
+        CHECK (weight_kg IS NULL OR weight_kg >= 0)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_exercise_sets_activity "
+    "ON exercise_sets (activity_id, position, set_number)",
+    "CREATE INDEX IF NOT EXISTS idx_exercise_sets_exercise "
+    "ON exercise_sets (exercise_id)",
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -210,6 +263,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=4,
         name="treadmill_incline",
         statements=_ADD_TREADMILL_INCLINE,
+    ),
+    Migration(
+        version=5,
+        name="exercise_catalogue_and_logged_sets",
+        statements=_ADD_STRENGTH_LAB,
     ),
 )
 

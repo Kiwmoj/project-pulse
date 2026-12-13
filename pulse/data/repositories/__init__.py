@@ -8,6 +8,8 @@ the data layer testable without Qt.
 from pulse.data.repositories.achievement_repository import AchievementRepository
 from pulse.data.repositories.activity_repository import ActivityRepository
 from pulse.data.repositories.base import BaseRepository
+from pulse.data.repositories.exercise_repository import ExerciseRepository
+from pulse.data.repositories.exercise_set_repository import ExerciseSetRepository
 from pulse.data.repositories.journal_repository import JournalRepository
 from pulse.data.repositories.profile_repository import UserProfileRepository
 from pulse.data.repositories.schedule_repository import ScheduleRepository
@@ -22,6 +24,8 @@ __all__ = [
     "ActivityRepository",
     "WorkoutRepository",
     "WorkoutExerciseRepository",
+    "ExerciseRepository",
+    "ExerciseSetRepository",
     "AchievementRepository",
     "JournalRepository",
     "SettingsRepository",
