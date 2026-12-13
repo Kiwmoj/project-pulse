@@ -99,7 +99,9 @@ the database whenever it is shown, refreshed or the date rolls over.
 
 ### Activity
 The full history, grouped by day: name, category, date, duration, distance and
-pace where the activity type supports them, and notes. Search, filter by type
+pace where the activity type supports them, and notes. A treadmill session
+carries its gradient and shows average speed instead of pace, which is what
+the machine reports. Search, filter by type
 (each chip carries its own count, and a type with no records is disabled),
 filter by period and sort four ways. Activities are recorded, edited and
 deleted here through the custom forms. "Nothing recorded yet" and "nothing
@@ -139,7 +141,8 @@ Custom frameless dialogs rather than Qt's defaults: a header, the fields, and
 a footer whose primary button is the default. Validation is shown on the field
 that is wrong, in words. The distance box only appears for activity types that
 can have a distance, so a strength session can never be stored carrying
-kilometres. A clash in the timetable is reported after saving rather than
+kilometres, and the incline box only for a treadmill, so a walk outdoors can
+never be stored carrying a gradient it never had. A clash in the timetable is reported after saving rather than
 blocking it, because timetables genuinely overlap.
 
 ### Design system
@@ -148,7 +151,7 @@ blocking it, because timetables genuinely overlap.
 * Two densities — Comfortable and Compact — that rescale spacing and type.
 * Colour, spacing, radius and type tokens in `pulse/ui/theme/tokens.py`; the
   Qt stylesheet is generated from them, so no component hard-codes a colour.
-* A 57-icon Lucide-style SVG set, recoloured per theme at the display's pixel
+* A 58-icon Lucide-style SVG set, recoloured per theme at the display's pixel
   ratio. No emoji is used as an icon anywhere.
 * The stylesheet is split by concern — `base`, `navigation`, `surfaces`,
   `controls`, `data_display`, `forms`, `dialogs` — under
@@ -252,7 +255,7 @@ in 16 test modules.
 python -m pytest
 ```
 
-350 tests, all passing, covering:
+361 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |

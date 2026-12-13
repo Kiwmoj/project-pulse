@@ -222,3 +222,12 @@ def test_search_ignores_blank_and_single_characters(seeded: DataContext) -> None
 def test_search_never_invents_a_module_it_cannot_read(seeded: DataContext) -> None:
     kinds = {result.kind for result in SearchService(seeded).search("a")}
     assert kinds <= {"Activity", "Schedule"}
+
+
+def test_the_catalog_and_the_model_agree_on_what_can_be_measured() -> None:
+    """Two places name these types; a test keeps them from drifting apart."""
+    from pulse.data.models import DISTANCE_TYPES, INCLINE_TYPES
+    from pulse.services.catalog import ACTIVITY_TYPES
+
+    assert {info.key for info in ACTIVITY_TYPES if info.supports_distance} == DISTANCE_TYPES
+    assert {info.key for info in ACTIVITY_TYPES if info.supports_incline} == INCLINE_TYPES

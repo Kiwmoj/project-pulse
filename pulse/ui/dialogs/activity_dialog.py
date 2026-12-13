@@ -37,8 +37,9 @@ _MAX_NOTES = 500
 class ActivityDialog(PulseDialog):
     """The form behind "Record activity".
 
-    The distance box is only enabled for activity types that can have one, so
-    a strength session can never be saved carrying kilometres.
+    The distance and incline boxes are only enabled for activity types that
+    can have them, so a strength session can never be saved carrying
+    kilometres and a walk outdoors can never be saved carrying a gradient.
 
     A session started from a training plan comes through this same form rather
     than a second one of its own: it arrives pre-filled from the plan, and the
@@ -115,6 +116,12 @@ class ActivityDialog(PulseDialog):
         self._distance.setSingleStep(0.5)
         self._distance.setSuffix(" km")
 
+        self._incline = QDoubleSpinBox(self)
+        self._incline.setRange(0.0, 40.0)
+        self._incline.setDecimals(1)
+        self._incline.setSingleStep(0.5)
+        self._incline.setSuffix(" %")
+
         measures = hbox(spacing=12)
         self._duration_field = FormField(
             "Duration",
@@ -132,6 +139,13 @@ class ActivityDialog(PulseDialog):
             parent=self,
         )
         measures.addWidget(self._distance_field, 1, Qt.AlignmentFlag.AlignTop)
+        self._incline_field = FormField(
+            "Incline",
+            self._incline,
+            hint="As the machine reported it",
+            parent=self,
+        )
+        measures.addWidget(self._incline_field, 1, Qt.AlignmentFlag.AlignTop)
         self.body.addLayout(measures)
 
         # --------------------------------------------------------- intensity
@@ -173,6 +187,7 @@ class ActivityDialog(PulseDialog):
         self._date.setDate(QDate(activity.occurred_on))
         self._duration.setValue(activity.duration_minutes)
         self._distance.setValue(activity.distance_km or 0.0)
+        self._incline.setValue(activity.incline_percent or 0.0)
         self._intensity.set_current(activity.intensity)
         self._notes.setPlainText(activity.notes or "")
 
@@ -202,12 +217,17 @@ class ActivityDialog(PulseDialog):
     # ------------------------------------------------------------ behaviour
 
     def _sync_distance(self) -> None:
-        """Only offer distance where the activity type can have one."""
+        """Only offer distance and incline where the type can have them."""
         info = activity_type(self._type.currentData())
         self._distance.setEnabled(info.supports_distance)
         self._distance_field.setVisible(info.supports_distance)
         if not info.supports_distance:
             self._distance.setValue(0.0)
+
+        self._incline.setEnabled(info.supports_incline)
+        self._incline_field.setVisible(info.supports_incline)
+        if not info.supports_incline:
+            self._incline.setValue(0.0)
 
     def _check_date(self) -> str | None:
         chosen = self._date.date().toPython()
@@ -234,6 +254,7 @@ class ActivityDialog(PulseDialog):
         """The activity the form describes, validated by the model."""
         info = activity_type(self._type.currentData())
         distance = self._distance.value() if info.supports_distance else 0.0
+        incline = self._incline.value() if info.supports_incline else 0.0
         notes = self._notes.toPlainText().strip()
         occurred: date = self._date.date().toPython()
         return Activity(
@@ -243,6 +264,7 @@ class ActivityDialog(PulseDialog):
             occurred_on=occurred,
             duration_minutes=self._duration.value(),
             distance_km=distance or None,
+            incline_percent=incline or None,
             intensity=self._intensity.current,
             notes=notes or None,
             workout_id=self._workout_id,

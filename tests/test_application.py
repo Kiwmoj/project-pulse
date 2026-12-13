@@ -15,7 +15,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
 
 from pulse.data.context import DataContext
-from pulse.data.demo_data import _TIMETABLE
+from pulse.data.demo_data import _ACTIVITY_PLAN, _SEED_WEEKS, _TIMETABLE
 from pulse.data.migrations import TARGET_SCHEMA_VERSION
 from pulse.data.models import Activity
 from pulse.main import main
@@ -249,4 +249,4 @@ def test_seed_demo_populates_then_stays_idempotent(
 
     with DataContext.open(data_dir / "pulse.db") as data:
         assert data.schedule.count() == len(_TIMETABLE)
-        assert data.activities.count() == 16
+        assert data.activities.count() == len(_ACTIVITY_PLAN) * _SEED_WEEKS

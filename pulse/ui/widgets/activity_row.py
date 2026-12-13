@@ -23,6 +23,10 @@ from pulse.ui.widgets.labels import styled_label
 from pulse.ui.widgets.layout_helpers import hbox, sync_height_for_width, vbox
 
 
+#: The narrowest the title and note column is still worth reading at.
+_TEXT_FLOOR: int = 230
+
+
 class ActivityStat(QFrame):
     """A value with its label, used along the right of an activity row."""
 
@@ -70,7 +74,12 @@ class ActivityRow(QFrame):
         # The title wraps and the meta and figures flow, so a long title or a
         # row with distance and pace on it reflows on a narrow window instead
         # of pushing the page wider than it can scroll.
-        text = vbox(spacing=5)
+        words = QWidget(self)
+        # A wrapping label asks for very little width, so without a floor the
+        # figures beside it would squeeze the title and note into a column a
+        # few words wide. This is the narrowest the text is still readable at.
+        words.setMinimumWidth(_TEXT_FLOOR)
+        text = vbox(words, margins=0, spacing=5)
         text.addWidget(styled_label(activity.title, "FeedTitle", parent=self, wrap=True))
 
         meta = FlowRow(horizontal_spacing=8, vertical_spacing=5, parent=self)
@@ -86,17 +95,29 @@ class ActivityRow(QFrame):
 
         if activity.notes:
             text.addWidget(styled_label(activity.notes, "FeedNote", parent=self, wrap=True))
-        layout.addLayout(text, 1)
+        layout.addWidget(words, 1)
 
+        # The figures keep to one line wherever they fit, and wrap only once
+        # the text beside them is down to its floor.
         stats = FlowRow(horizontal_spacing=18, vertical_spacing=5, parent=self)
+        stats.yield_width_to_neighbours()
         stats.add_widget(
             ActivityStat(format_duration(activity.duration_minutes), "Duration", parent=self)
         )
         if activity.distance_km:
             stats.add_widget(ActivityStat(f"{activity.distance_km:g} km", "Distance", parent=self))
-            pace = activity.pace_minutes_per_km
-            if pace is not None:
-                stats.add_widget(ActivityStat(_pace_label(pace), "Pace", parent=self))
+            # A treadmill reports speed and gradient, so that is what its
+            # sessions show; everything else keeps the pace a runner reads.
+            if activity.supports_incline:
+                speed = activity.average_speed_kmh
+                if speed is not None:
+                    stats.add_widget(ActivityStat(f"{speed:.1f} km/h", "Speed", parent=self))
+            else:
+                pace = activity.pace_minutes_per_km
+                if pace is not None:
+                    stats.add_widget(ActivityStat(_pace_label(pace), "Pace", parent=self))
+        if activity.incline_percent:
+            stats.add_widget(ActivityStat(f"{activity.incline_percent:g}%", "Incline", parent=self))
         layout.addWidget(stats, 0, Qt.AlignmentFlag.AlignTop)
 
         if show_actions and activity.id is not None:

@@ -190,6 +190,41 @@ def test_distance_is_offered_only_where_it_means_something(theme: ThemeManager) 
     dialog.deleteLater()
 
 
+def test_incline_is_offered_only_for_a_treadmill(theme: ThemeManager) -> None:
+    dialog = ActivityDialog(theme)
+    dialog._type.setCurrentIndex(dialog._type.findData("treadmill"))  # noqa: SLF001
+    assert dialog._incline.isEnabled()  # noqa: SLF001
+    dialog._title.setText("Treadmill intervals")  # noqa: SLF001
+    dialog._duration.setValue(35)  # noqa: SLF001
+    dialog._distance.setValue(6.8)  # noqa: SLF001
+    dialog._incline.setValue(4.0)  # noqa: SLF001
+    recorded = dialog.result_activity()
+    assert recorded.incline_percent == 4.0
+
+    dialog._type.setCurrentIndex(dialog._type.findData("run"))  # noqa: SLF001
+    assert not dialog._incline.isEnabled()  # noqa: SLF001
+    assert dialog.result_activity().incline_percent is None
+    dialog.deleteLater()
+
+
+def test_editing_a_treadmill_session_keeps_its_incline(theme: ThemeManager) -> None:
+    from datetime import date as _date
+
+    session = Activity(
+        id=7,
+        title="Treadmill steady",
+        activity_type="treadmill",
+        occurred_on=_date(2026, 3, 11),
+        duration_minutes=40,
+        distance_km=7.5,
+        incline_percent=1.5,
+    )
+    dialog = ActivityDialog(theme, activity=session)
+    assert dialog._incline.value() == 1.5  # noqa: SLF001
+    assert dialog.result_activity().incline_percent == 1.5
+    dialog.deleteLater()
+
+
 def test_the_schedule_dialog_refuses_an_end_before_its_start(theme: ThemeManager) -> None:
     from PySide6.QtCore import QTime
 

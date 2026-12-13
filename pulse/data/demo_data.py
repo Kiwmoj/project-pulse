@@ -42,15 +42,24 @@ _TIMETABLE: tuple[tuple[str, str, int, str, str, str, str], ...] = (
     ("Games", "PE", 4, "13:00", "14:50", "Playing fields", "sport"),
 )
 
-_ACTIVITY_PLAN: tuple[tuple[int, str, str, int, str, float | None], ...] = (
-    (0, "Morning run", "run", 32, "moderate", 6.2),
-    (0, "Mobility reset", "mobility", 12, "low", None),
-    (1, "Strength session", "strength", 45, "high", None),
-    (2, "Walk between lessons", "walk", 18, "low", 1.4),
-    (3, "Football practice", "sport", 75, "high", None),
-    (3, "Study break walk", "study_break", 10, "low", None),
-    (4, "Easy cycle", "cycle", 28, "moderate", 11.8),
-    (6, "Long run", "run", 52, "high", 10.4),
+#: How many weeks of the plan below are laid down.
+_SEED_WEEKS: int = 2
+
+#: ``(days ago, title, type, minutes, intensity, distance, incline)``.
+#: ``None`` means the measurement genuinely was not taken.
+_ACTIVITY_PLAN: tuple[
+    tuple[int, str, str, int, str, float | None, float | None], ...
+] = (
+    (0, "Morning run", "run", 32, "moderate", 6.2, None),
+    (0, "Mobility reset", "mobility", 12, "low", None, None),
+    (1, "Strength session", "strength", 45, "high", None, None),
+    (1, "Treadmill intervals", "treadmill", 35, "high", 6.8, 4.0),
+    (2, "Walk between lessons", "walk", 18, "low", 1.4, None),
+    (3, "Football practice", "sport", 75, "high", None, None),
+    (3, "Study break walk", "study_break", 10, "low", None, None),
+    (4, "Easy cycle", "cycle", 28, "moderate", 11.8, None),
+    (5, "Treadmill steady", "treadmill", 40, "moderate", 7.5, 1.5),
+    (6, "Long run", "run", 52, "high", 10.4, None),
 )
 
 #: ``(name, focus, planned minutes, description, exercises)`` where each
@@ -144,8 +153,16 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
 
     if data.activities.count() == 0:
         activities: list[Activity] = []
-        for week in range(2):
-            for offset, title, kind, minutes, intensity, distance in _ACTIVITY_PLAN:
+        for week in range(_SEED_WEEKS):
+            for (
+                offset,
+                title,
+                kind,
+                minutes,
+                intensity,
+                distance,
+                incline,
+            ) in _ACTIVITY_PLAN:
                 occurred = day - timedelta(days=offset + week * 7)
                 if occurred > day:
                     continue
@@ -156,6 +173,7 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
                         occurred_on=occurred,
                         duration_minutes=minutes,
                         distance_km=distance,
+                        incline_percent=incline,
                         intensity=intensity,
                     )
                 )

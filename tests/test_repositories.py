@@ -264,3 +264,23 @@ def test_context_is_empty_only_before_any_records(context: DataContext, today: d
     assert context.is_empty()
     context.activities.add(Activity(title="Run", occurred_on=today))
     assert not context.is_empty()
+
+
+def test_a_treadmill_session_round_trips_with_its_incline(
+    context: DataContext, today: date
+) -> None:
+    saved = context.activities.add(
+        Activity(
+            title="Treadmill intervals",
+            activity_type="treadmill",
+            occurred_on=today,
+            duration_minutes=35,
+            distance_km=6.8,
+            incline_percent=4.5,
+        )
+    )
+    read_back = context.activities.get(saved.id)
+    assert read_back is not None
+    assert read_back.incline_percent == 4.5
+    assert read_back.distance_km == 6.8
+    assert read_back.average_speed_kmh == pytest.approx(6.8 / (35 / 60))

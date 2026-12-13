@@ -185,6 +185,15 @@ _ADD_WORKOUT_EXERCISES: tuple[str, ...] = (
 )
 
 #: Ordered migration chain. Append only.
+_ADD_TREADMILL_INCLINE: tuple[str, ...] = (
+    # Incline belongs to a treadmill session and to nothing else, so it stays
+    # nullable: a walk outdoors stores no incline rather than a zero that
+    # would read as "measured, and flat". SQLite cannot add a CHECK with the
+    # column, so the range is enforced on the model, as distance already is.
+    "ALTER TABLE activities ADD COLUMN incline_percent REAL",
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -196,6 +205,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=3,
         name="workout_exercises_and_activity_plan_link",
         statements=_ADD_WORKOUT_EXERCISES,
+    ),
+    Migration(
+        version=4,
+        name="treadmill_incline",
+        statements=_ADD_TREADMILL_INCLINE,
     ),
 )
 

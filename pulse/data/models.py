@@ -22,6 +22,7 @@ ActivityType = Literal[
     "walk",
     "run",
     "cycle",
+    "treadmill",
     "strength",
     "mobility",
     "sport",
@@ -33,7 +34,12 @@ ScheduleCategory = Literal["lesson", "study", "sport", "club", "exam", "other"]
 
 #: Activity types a distance can sensibly be recorded for. Everything else
 #: stores no distance at all rather than a misleading zero.
-DISTANCE_TYPES: frozenset[str] = frozenset({"walk", "run", "cycle"})
+DISTANCE_TYPES: frozenset[str] = frozenset({"walk", "run", "cycle", "treadmill"})
+
+#: Activity types an incline belongs to. A treadmill sets its own gradient and
+#: reports it; a walk outdoors does not, so it stores no incline rather than a
+#: zero that would read as a flat route someone actually measured.
+INCLINE_TYPES: frozenset[str] = frozenset({"treadmill"})
 
 
 class PulseModel(BaseModel):
@@ -142,6 +148,8 @@ class Activity(PulseModel):
     occurred_on: date
     duration_minutes: int = Field(default=0, ge=0, le=1440)
     distance_km: float | None = Field(default=None, ge=0, le=1000)
+    #: Treadmill gradient, as the machine reports it.
+    incline_percent: float | None = Field(default=None, ge=0, le=40)
     intensity: Intensity = "moderate"
     notes: str | None = Field(default=None, max_length=500)
     #: The training plan this session was recorded from, when it was started
@@ -162,9 +170,29 @@ class Activity(PulseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _incline_only_where_it_applies(self) -> Self:
+        """Reject an incline on an activity that cannot have one."""
+        if self.incline_percent is not None and self.activity_type not in INCLINE_TYPES:
+            raise ValueError(
+                f"incline_percent cannot be recorded for a {self.activity_type} activity"
+            )
+        return self
+
     @property
     def supports_distance(self) -> bool:
         return self.activity_type in DISTANCE_TYPES
+
+    @property
+    def supports_incline(self) -> bool:
+        return self.activity_type in INCLINE_TYPES
+
+    @property
+    def average_speed_kmh(self) -> float | None:
+        """Average speed, or ``None`` when there is nothing real to divide."""
+        if not self.distance_km or self.duration_minutes <= 0:
+            return None
+        return self.distance_km / (self.duration_minutes / 60)
 
     @property
     def pace_minutes_per_km(self) -> float | None:

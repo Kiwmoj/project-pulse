@@ -25,12 +25,25 @@ class ActivityTypeInfo:
     supports_distance: bool
     #: Used in generated sentences, e.g. "time for a short walk".
     phrase: str
+    #: Whether a gradient belongs to this type. Only a machine that sets its
+    #: own gradient reports one. ``tests/test_services.py`` checks this stays
+    #: in step with ``INCLINE_TYPES`` on the model.
+    supports_incline: bool = False
 
 
 ACTIVITY_TYPES: Final[tuple[ActivityTypeInfo, ...]] = (
     ActivityTypeInfo("walk", "Walk", "walk", "hue_teal", True, "a walk"),
     ActivityTypeInfo("run", "Run", "run", "hue_blue", True, "a run"),
     ActivityTypeInfo("cycle", "Cycle", "cycle", "hue_violet", True, "a ride"),
+    ActivityTypeInfo(
+        "treadmill",
+        "Treadmill",
+        "treadmill",
+        "hue_blue",
+        True,
+        "a treadmill run",
+        supports_incline=True,
+    ),
     ActivityTypeInfo("strength", "Strength", "training", "hue_amber", False, "a strength session"),
     ActivityTypeInfo("mobility", "Mobility", "mobility", "hue_green", False, "a mobility session"),
     ActivityTypeInfo("sport", "Sport", "sport", "hue_rose", False, "a game"),

@@ -129,3 +129,75 @@ def test_from_row_accepts_a_mapping() -> None:
 
 def test_whitespace_is_stripped() -> None:
     assert UserProfile(display_name="  Sam  ").display_name == "Sam"
+
+
+# ----------------------------------------------------------------- treadmill
+
+
+def test_a_treadmill_session_can_carry_an_incline() -> None:
+    session = Activity(
+        title="Treadmill intervals",
+        activity_type="treadmill",
+        occurred_on=date(2026, 3, 11),
+        duration_minutes=35,
+        distance_km=6.8,
+        incline_percent=4.0,
+    )
+    assert session.supports_incline
+    assert session.incline_percent == 4.0
+
+
+def test_an_incline_is_refused_where_it_means_nothing() -> None:
+    """A walk outdoors has no gradient the student set, so it stores none."""
+    with pytest.raises(ValidationError):
+        Activity(
+            title="Walk home",
+            activity_type="walk",
+            occurred_on=date(2026, 3, 11),
+            duration_minutes=20,
+            distance_km=1.6,
+            incline_percent=2.0,
+        )
+
+
+def test_an_incline_is_bounded() -> None:
+    with pytest.raises(ValidationError):
+        Activity(
+            title="Treadmill",
+            activity_type="treadmill",
+            occurred_on=date(2026, 3, 11),
+            duration_minutes=20,
+            incline_percent=60.0,
+        )
+
+
+def test_average_speed_comes_from_the_distance_and_the_time() -> None:
+    session = Activity(
+        title="Treadmill steady",
+        activity_type="treadmill",
+        occurred_on=date(2026, 3, 11),
+        duration_minutes=30,
+        distance_km=5.0,
+    )
+    assert session.average_speed_kmh == pytest.approx(10.0)
+    assert session.pace_minutes_per_km == pytest.approx(6.0)
+
+
+def test_average_speed_is_absent_when_nothing_was_measured() -> None:
+    """A session with no distance reports no speed rather than a zero."""
+    session = Activity(
+        title="Strength session",
+        activity_type="strength",
+        occurred_on=date(2026, 3, 11),
+        duration_minutes=45,
+    )
+    assert session.average_speed_kmh is None
+
+    unmeasured = Activity(
+        title="Treadmill",
+        activity_type="treadmill",
+        occurred_on=date(2026, 3, 11),
+        duration_minutes=0,
+        distance_km=3.0,
+    )
+    assert unmeasured.average_speed_kmh is None

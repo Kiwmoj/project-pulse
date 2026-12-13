@@ -121,3 +121,31 @@ def test_versions_must_start_at_one(memory_db: Database) -> None:
 def test_empty_chain_is_rejected(memory_db: Database) -> None:
     with pytest.raises(MigrationError):
         migrate(memory_db, ())
+
+
+def test_the_activities_table_carries_every_measurement(memory_db: Database) -> None:
+    """Each measurement arrived in its own migration; all of them survive."""
+    columns = memory_db.column_names("activities")
+    assert {"distance_km", "incline_percent", "workout_id"} <= set(columns)
+
+
+def test_an_older_database_keeps_its_records_through_the_chain(tmp_path: Path) -> None:
+    """Upgrading must never cost the student a record they already had."""
+    db = Database(tmp_path / "upgrade.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:3])
+        assert db.schema_version == 3
+        db.execute(
+            "INSERT INTO activities (title, activity_type, occurred_on, "
+            "duration_minutes, intensity) VALUES (?, ?, ?, ?, ?)",
+            ("Morning run", "run", "2026-03-10", 30, "moderate"),
+        )
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+        rows = db.query_all("SELECT title, incline_percent FROM activities")
+        assert [(row["title"], row["incline_percent"]) for row in rows] == [
+            ("Morning run", None)
+        ]
+    finally:
+        db.close()

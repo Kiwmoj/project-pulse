@@ -12,6 +12,8 @@ given, so the page reserves room for every line rather than for the first.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QLayout, QLayoutItem, QSizePolicy, QWidget
 
@@ -149,9 +151,17 @@ class FlowRow(QWidget):
         self._resync()
         return widget
 
-    def add_widgets(self, widgets: list[QWidget]) -> None:
+    def add_widgets(self, widgets: Iterable[QWidget]) -> None:
         for widget in widgets:
             self.add_widget(widget)
+
+    def yield_width_to_neighbours(self) -> None:
+        """Treat the single-line width as a ceiling rather than a claim.
+
+        In a row beside a column of text, the default policy makes this hold
+        on to the width one line would take and squeezes the text instead.
+        """
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Minimum)
 
     def _resync(self) -> None:
         sync_height_for_width(self)
