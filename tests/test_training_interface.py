@@ -15,6 +15,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.data.context import DataContext
+from pulse.core.datetime_utils import today as today_date
 from pulse.data.models import Activity, Exercise, ExerciseSet, Workout, WorkoutExercise
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
@@ -976,3 +977,69 @@ def test_editing_a_logged_session_changes_it_rather_than_adding_another(
     stored = trained.exercise_sets.list_for_activity(activity_id)
     assert len(stored) == 3
     assert {one.weight_kg for one in stored} == {45.0}
+
+
+# ------------------------------------------------- asking before removing
+
+def _asking(monkeypatch, answer: bool) -> list[str]:
+    """Stand in for the confirmation dialog and record what it was asked."""
+    asked: list[str] = []
+
+    def stub(_theme, *, title: str, question: str, confirm_text: str = "Delete", parent=None):
+        asked.append(f"{title} {question}")
+        return answer
+
+    monkeypatch.setattr("pulse.ui.pages.training_page.confirm", stub)
+    return asked
+
+
+def test_deleting_a_recorded_session_asks_before_it_goes(
+    window: MainWindow, trained: DataContext, monkeypatch
+) -> None:
+    session = trained.activities.add(
+        Activity(
+            title="Treadmill intervals",
+            activity_type="treadmill",
+            occurred_on=today_date(),
+            duration_minutes=28,
+        )
+    )
+    asked = _asking(monkeypatch, True)
+    page = _training_page(window)
+
+    page._delete_session(session.id)  # noqa: SLF001
+
+    assert asked and "cannot be undone" in asked[0]
+    assert trained.activities.get(session.id) is None
+
+
+def test_a_session_is_kept_when_the_question_is_answered_no(
+    window: MainWindow, trained: DataContext, monkeypatch
+) -> None:
+    session = trained.activities.add(
+        Activity(
+            title="Treadmill intervals",
+            activity_type="treadmill",
+            occurred_on=today_date(),
+            duration_minutes=28,
+        )
+    )
+    _asking(monkeypatch, False)
+    page = _training_page(window)
+
+    page._delete_session(session.id)  # noqa: SLF001
+
+    assert trained.activities.get(session.id) is not None
+
+
+def test_removing_a_catalogue_exercise_asks_and_says_what_is_kept(
+    window: MainWindow, trained: DataContext, monkeypatch
+) -> None:
+    exercise = trained.exercises.add(Exercise(name="Goblet squat", muscle_group="legs"))
+    asked = _asking(monkeypatch, True)
+    page = _training_page(window)
+
+    page._delete_exercise(exercise.id)  # noqa: SLF001
+
+    assert asked and "Goblet squat" in asked[0]
+    assert trained.exercises.get(exercise.id) is None

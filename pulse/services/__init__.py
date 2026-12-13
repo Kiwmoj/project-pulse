@@ -13,6 +13,11 @@ from pulse.services.achievement_service import (
 )
 from pulse.services.activity_service import ActivityFeed, ActivityService, FeedFilter
 from pulse.services.dashboard_service import DashboardService, DashboardSnapshot
+from pulse.services.quest_service import (
+    QuestBoard,
+    QuestCard,
+    QuestService,
+)
 from pulse.services.recommendation_service import RecommendationService, Suggestion
 from pulse.services.registry import Services
 from pulse.services.schedule_service import ScheduleService, WeekSchedule
@@ -57,6 +62,9 @@ __all__ = [
     "DashboardService",
     "DashboardSnapshot",
     "FeedFilter",
+    "QuestBoard",
+    "QuestCard",
+    "QuestService",
     "RecommendationService",
     "ScheduleService",
     "SearchResult",

@@ -17,18 +17,31 @@ from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.core.datetime_utils import today as today_date
 from pulse.data.context import DataContext
-from pulse.data.models import Activity, Workout
+from pulse.data.models import Activity, Quest, Workout
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.services.achievement_service import ACHIEVEMENTS
-from pulse.services.xp_service import HISTORY_DAYS, XP_RULES, XPService
+from pulse.services.quest_service import MAX_SUGGESTIONS
+from pulse.services.xp_service import (
+    HISTORY_DAYS,
+    QUEST_COMPLETED,
+    XP_RULES,
+    XPService,
+)
 from pulse.ui.main_window import MainWindow
-from pulse.ui.pages.achievements_page import COLLECTION, PROGRESS, AchievementsPage
+from pulse.ui.dialogs.quest_dialog import QuestDialog, QuestStepDialog
+from pulse.ui.pages.achievements_page import (
+    COLLECTION,
+    PROGRESS,
+    QUESTS,
+    AchievementsPage,
+)
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.achievement_tile import AchievementTile
 from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.progress_meter import ProgressMeter
+from pulse.ui.widgets.quest_tile import QuestTile
 from pulse.ui.widgets.spark_bars import SparkBars
 from pulse.ui.widgets.stat_tile import StatTile
 
@@ -408,3 +421,237 @@ def test_an_achievement_the_records_have_not_earned_is_not_unlocked(
     fifty = next(tile for tile in _tiles(page) if tile.card.code == "fifty_recorded")
     assert not fifty.card.is_unlocked
     assert fifty.card.current == recorded.activities.count()
+
+
+# ---------------------------------------------------------------- quests
+
+
+def _quests(window: MainWindow) -> AchievementsPage:
+    page = _page(window)
+    page._on_section(QUESTS)  # noqa: SLF001
+    return page
+
+
+def _quest_tiles(page: AchievementsPage) -> list[QuestTile]:
+    return [tile for tile in page.findChildren(QuestTile) if tile.isVisibleTo(page)]
+
+
+def _button(widget, text: str) -> QPushButton:
+    return next(
+        button
+        for button in widget.findChildren(QPushButton)
+        if button.text() == text and button.isVisibleTo(widget)
+    )
+
+
+def test_the_quest_board_offers_a_few_suggestions(window: MainWindow) -> None:
+    page = _quests(window)
+
+    tiles = _quest_tiles(page)
+    assert len(tiles) == MAX_SUGGESTIONS
+    assert all(tile.card.is_offered for tile in tiles)
+
+
+def test_every_suggestion_can_be_accepted_or_turned_down(window: MainWindow) -> None:
+    """Both answers are on the card, with the same weight."""
+    page = _quests(window)
+
+    for tile in _quest_tiles(page):
+        assert _button(tile, "Accept")
+        assert _button(tile, "Not for me")
+
+
+def test_accepting_a_quest_puts_it_on_the_go(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    page = _quests(window)
+    offered = _quest_tiles(page)[0]
+    title = offered.card.title
+
+    _button(offered, "Accept").click()
+
+    taken = next(tile for tile in _quest_tiles(page) if tile.card.title == title)
+    assert taken.card.quest.is_active
+    assert taken.card.quest.starts_on == today_date()
+    assert "on the go" in _text_of(page).lower()
+
+
+def test_turning_a_quest_down_takes_it_off_the_board_for_good(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    page = _quests(window)
+    offered = _quest_tiles(page)[0]
+    title = offered.card.title
+
+    _button(offered, "Not for me").click()
+
+    assert title not in {tile.card.title for tile in _quest_tiles(page)}
+    page.reload()
+    assert title not in {tile.card.title for tile in _quest_tiles(page)}
+
+
+def test_a_quest_counts_what_is_recorded_after_it_was_taken_on(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    """The card's number is the sessions inside the window, counted again
+    on every read - never a figure stored when the quest was accepted."""
+    page = _quests(window)
+    offered = next(
+        tile for tile in _quest_tiles(page) if tile.card.quest.template == "three_sessions"
+    )
+    _button(offered, "Accept").click()
+    started = next(
+        tile for tile in _quest_tiles(page) if tile.card.quest.template == "three_sessions"
+    ).card.current
+
+    recorded.activities.add(
+        Activity(title="A run today", activity_type="run", occurred_on=today_date(),
+                 duration_minutes=30)
+    )
+    page.reload()
+
+    taken = next(
+        tile for tile in _quest_tiles(page) if tile.card.quest.template == "three_sessions"
+    )
+    assert taken.card.current == started + 1
+    assert taken.card.progress_display == f"{started + 1} of 3 sessions"
+    assert taken.meter is not None and 0 < taken.meter.fraction < 1
+
+
+def test_writing_your_own_quest(window: MainWindow, recorded: DataContext, monkeypatch) -> None:
+    def fill_and_accept(dialog: QuestDialog) -> int:
+        dialog._title.setText("Swim twice a week")  # noqa: SLF001
+        index = dialog._metric.findData("sessions")  # noqa: SLF001
+        dialog._metric.setCurrentIndex(index)  # noqa: SLF001
+        dialog._target.setValue(2)  # noqa: SLF001
+        return 1
+
+    monkeypatch.setattr(QuestDialog, "exec", fill_and_accept)
+    page = _quests(window)
+
+    _button(page, "New quest").click()
+
+    titles = {tile.card.title for tile in _quest_tiles(page)}
+    assert "Swim twice a week" in titles
+    stored = next(q for q in recorded.quests.list_all() if q.title == "Swim twice a week")
+    assert stored.status == "active"
+    assert stored.target == 2
+
+
+def test_a_quest_nobody_confirmed_is_not_written(
+    window: MainWindow, recorded: DataContext, monkeypatch
+) -> None:
+    monkeypatch.setattr(QuestDialog, "exec", lambda self: 0)
+    page = _quests(window)
+    before = recorded.quests.count()
+
+    _button(page, "New quest").click()
+
+    assert recorded.quests.count() == before
+
+
+def test_marking_a_step_on_a_quest_pulse_cannot_count(
+    window: MainWindow, recorded: DataContext, monkeypatch
+) -> None:
+    quest = recorded.quests.add(
+        Quest(title="Play badminton", metric="manual", target=2, status="active",
+              starts_on=today_date())
+    )
+    monkeypatch.setattr(
+        QuestStepDialog, "exec", lambda self: self._note.setText("Played a set") or 1  # noqa: SLF001
+    )
+    page = _quests(window)
+
+    tile = next(tile for tile in _quest_tiles(page) if tile.card.title == "Play badminton")
+    _button(tile, "Mark a step").click()
+
+    assert recorded.quest_steps.totals_by_quest()[quest.id] == 1
+    after = next(tile for tile in _quest_tiles(page) if tile.card.title == "Play badminton")
+    assert after.card.progress_display == "1 of 2 steps"
+
+
+def test_a_counted_quest_offers_no_way_to_mark_it_by_hand(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    recorded.quests.add(
+        Quest(title="Three runs", metric="sessions", target=3, status="active",
+              starts_on=today_date())
+    )
+    page = _quests(window)
+
+    tile = next(tile for tile in _quest_tiles(page) if tile.card.title == "Three runs")
+    assert not tile.card.can_log
+    assert "Mark a step" not in {button.text() for button in tile.findChildren(QPushButton)}
+
+
+def test_removing_a_quest_asks_first(
+    window: MainWindow, recorded: DataContext, monkeypatch
+) -> None:
+    recorded.quests.add(
+        Quest(title="Three runs", metric="sessions", target=3, status="active",
+              starts_on=today_date())
+    )
+    asked: list[str] = []
+
+    def refuse(_theme, *, title: str, question: str, confirm_text: str = "", parent=None) -> bool:
+        asked.append(question)
+        return False
+
+    monkeypatch.setattr("pulse.ui.pages.achievements_page.confirm", refuse)
+    page = _quests(window)
+
+    tile = next(tile for tile in _quest_tiles(page) if tile.card.title == "Three runs")
+    _button(tile, "Remove").click()
+
+    assert asked and "cannot be undone" in asked[0]
+    assert recorded.quests.get(tile.card.id) is not None
+
+
+def test_a_quest_that_ran_out_offers_to_be_taken_on_again(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    """It is shown as ended, with what was done, and nothing is deducted."""
+    day = today_date()
+    recorded.quests.add(
+        Quest(title="Old challenge", metric="sessions", target=3, status="active",
+              starts_on=day - timedelta(days=20), ends_on=day - timedelta(days=13))
+    )
+    page = _quests(window)
+
+    tile = next(tile for tile in _quest_tiles(page) if tile.card.title == "Old challenge")
+    assert tile.card.has_ended
+    assert "ran out of time" in _text_of(page).lower()
+    _button(tile, "Take it on again").click()
+
+    again = next(tile for tile in _quest_tiles(page) if tile.card.title == "Old challenge")
+    assert not again.card.has_ended
+    assert again.card.quest.starts_on == day
+
+
+def test_finishing_a_quest_shows_it_as_finished_and_pays_once(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    day = today_date()
+    recorded.quests.add(
+        Quest(title="One session", metric="sessions", target=1, status="active",
+              xp_reward=30, starts_on=day, ends_on=day + timedelta(days=6))
+    )
+    recorded.activities.add(
+        Activity(title="A run today", activity_type="run", occurred_on=day, duration_minutes=30)
+    )
+
+    page = _quests(window)
+
+    assert "finished" in _text_of(page).lower()
+    awards = [event for event in recorded.xp.list_all() if event.rule == QUEST_COMPLETED]
+    assert len(awards) == 1
+    page.reload()
+    assert len([e for e in recorded.xp.list_all() if e.rule == QUEST_COMPLETED]) == 1
+
+
+def test_the_board_says_plainly_that_nothing_is_compulsory(window: MainWindow) -> None:
+    page = _quests(window)
+
+    words = _text_of(page)
+    assert "optional" in words
+    assert "turned down" in words

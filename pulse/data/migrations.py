@@ -311,6 +311,54 @@ _ADD_ACHIEVEMENT_RULES: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_achievements_rule ON achievements (rule)",
 )
 
+_ADD_QUESTS: tuple[str, ...] = (
+    # A quest is something the student took on, so the row records the taking
+    # on as well as the goal: when it was offered, when it was accepted, when
+    # it was finished, and - just as important - when it was turned down, so
+    # the same suggestion is not offered again next week.
+    """
+    CREATE TABLE IF NOT EXISTS quests (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        title         TEXT    NOT NULL,
+        detail        TEXT    NOT NULL DEFAULT '',
+        metric        TEXT    NOT NULL DEFAULT 'manual',
+        target        INTEGER NOT NULL DEFAULT 1,
+        activity_type TEXT,
+        status        TEXT    NOT NULL DEFAULT 'offered',
+        template      TEXT,
+        xp_reward     INTEGER NOT NULL DEFAULT 0,
+        starts_on     TEXT,
+        ends_on       TEXT,
+        created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+        accepted_at   TEXT,
+        completed_at  TEXT,
+        CHECK (length(trim(title)) > 0),
+        CHECK (target >= 1),
+        CHECK (xp_reward >= 0),
+        CHECK (status IN ('offered', 'active', 'completed', 'declined'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_quests_status ON quests (status)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_quests_template "
+    "ON quests (template) WHERE template IS NOT NULL",
+    # A step, for a quest Pulse cannot count on its own. "Explore a
+    # recreational sport" is not a number in the activities table, so the
+    # student says when they did it and that is the record.
+    """
+    CREATE TABLE IF NOT EXISTS quest_progress (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        quest_id    INTEGER NOT NULL REFERENCES quests (id) ON DELETE CASCADE,
+        recorded_on TEXT    NOT NULL,
+        amount      INTEGER NOT NULL DEFAULT 1,
+        note        TEXT,
+        created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (amount >= 1)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_quest_progress_quest "
+    "ON quest_progress (quest_id, recorded_on)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -342,6 +390,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=7,
         name="achievement_rules_and_rewards",
         statements=_ADD_ACHIEVEMENT_RULES,
+    ),
+    Migration(
+        version=8,
+        name="personal_quests_and_progress",
+        statements=_ADD_QUESTS,
     ),
 )
 

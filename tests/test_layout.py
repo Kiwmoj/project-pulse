@@ -20,8 +20,9 @@ from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
-from pulse.ui.pages.achievements_page import COLLECTION
+from pulse.ui.pages.achievements_page import COLLECTION, QUESTS
 from pulse.ui.widgets.achievement_tile import AchievementTile
+from pulse.ui.widgets.quest_tile import QuestTile
 from pulse.ui.theme.palette import THEMES
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import WrappingLabel
@@ -222,6 +223,24 @@ def test_the_collection_fits_the_window(populated_window, qt_app, width) -> None
     scroll = page._scroll  # noqa: SLF001
     assert scroll.widget().width() <= scroll.viewport().width()
     tiles = [tile for tile in page.findChildren(AchievementTile) if tile.isVisible()]
+    assert tiles
+    assert all(tile.width() <= scroll.viewport().width() for tile in tiles)
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_quest_board_fits_the_window(populated_window, qt_app, width) -> None:
+    """Quest cards carry buttons, so they are the widest tiles in the app."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("achievements")
+    _settle(qt_app)
+
+    page = populated_window._pages["achievements"]  # noqa: SLF001
+    page._on_section(QUESTS)  # noqa: SLF001
+    _settle(qt_app)
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+    tiles = [tile for tile in page.findChildren(QuestTile) if tile.isVisible()]
     assert tiles
     assert all(tile.width() <= scroll.viewport().width() for tile in tiles)
 

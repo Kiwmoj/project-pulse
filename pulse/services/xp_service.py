@@ -11,7 +11,9 @@ takes its points with it.
 
 **The rules are stated, not inferred.** :data:`XP_RULES` is the whole rule
 book, and the Achievements page prints it. There is no hidden multiplier and
-no bonus a student could only discover by accident.
+no bonus a student could only discover by accident. The last two rules are
+paid from elsewhere - the collection and the quest board - but they are listed
+here because this is the one place that claims to list everything.
 
 **More is not better.** Time spent moving earns points up to an hour, and a
 day's sessions are worth at most :data:`DAILY_SESSION_CAP` together. Past that
@@ -60,6 +62,10 @@ PLANNED_SESSION: Final[str] = "planned_session"
 NEW_ACTIVITY_TYPE: Final[str] = "new_activity_type"
 #: A week with movement on three separate days.
 CONSISTENT_WEEK: Final[str] = "consistent_week"
+#: An achievement the records have earned. Paid by the achievement service.
+ACHIEVEMENT_UNLOCKED: Final[str] = "achievement_unlocked"
+#: A quest taken on and seen through. Paid by the quest service.
+QUEST_COMPLETED: Final[str] = "quest_completed"
 
 XP_RULES: Final[tuple[XPRule, ...]] = (
     XPRule(
@@ -91,6 +97,19 @@ XP_RULES: Final[tuple[XPRule, ...]] = (
         "A consistent week",
         "Movement on three separate days inside one week. Three days, not seven.",
         "25 XP per week",
+    ),
+    XPRule(
+        ACHIEVEMENT_UNLOCKED,
+        "Achievement earned",
+        "Each achievement in the collection pays once, on the day your records "
+        "met it. The collection says what each one takes.",
+        "25 to 100 XP each",
+    ),
+    XPRule(
+        QUEST_COMPLETED,
+        "Quest finished",
+        "A challenge you chose to take on, and saw through inside its window.",
+        "What the quest says",
     ),
 )
 

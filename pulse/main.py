@@ -94,6 +94,7 @@ def _run_seed(config: object) -> int:
     from pulse.data.context import DataContext
     from pulse.data.demo_data import seed_demo_data
     from pulse.services.achievement_service import AchievementService
+    from pulse.services.quest_service import QuestService
     from pulse.services.xp_service import XPService
     from pulse.core.datetime_utils import today
 
@@ -110,6 +111,7 @@ def _run_seed(config: object) -> int:
             summary["xp_events"] = xp.sync().awarded
             review = AchievementService(data, xp).review(today=today())
             summary["achievements"] = len(review.unlocked)
+            summary["quests_offered"] = len(QuestService(data, xp).suggest())
     except PulseError as exc:
         print(f"Seeding failed: {exc}", file=sys.stderr)
         return 1

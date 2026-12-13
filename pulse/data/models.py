@@ -415,3 +415,71 @@ class LevelMilestone(PulseModel):
     reached_on: date
     total_xp: int = Field(ge=0)
     reached_at: str | None = None
+
+
+QuestMetric = Literal[
+    "sessions",
+    "minutes",
+    "active_days",
+    "new_kinds",
+    "manual",
+]
+QuestStatus = Literal["offered", "active", "completed", "declined"]
+
+
+class Quest(PulseModel):
+    """A challenge the student took on, or was offered and can turn down.
+
+    ``metric`` says what counts towards it. Everything but ``manual`` is
+    counted from the sessions recorded inside the quest's own window, so a
+    quest cannot be completed by records that predate taking it on; a manual
+    quest is completed by the student saying so, step by step, because "try a
+    recreational sport" is not a number in the activities table.
+    """
+
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=80)
+    detail: str = Field(default="", max_length=300)
+    metric: QuestMetric = "manual"
+    target: int = Field(default=1, ge=1, le=10000)
+    #: Narrows a counted metric to one kind of activity. ``None`` counts all.
+    activity_type: str | None = Field(default=None, max_length=30)
+    status: QuestStatus = "offered"
+    #: The suggestion this came from, when it was suggested rather than written.
+    template: str | None = Field(default=None, max_length=40)
+    xp_reward: int = Field(default=0, ge=0, le=1000)
+    starts_on: date | None = None
+    ends_on: date | None = None
+    created_at: str | None = None
+    accepted_at: str | None = None
+    completed_at: str | None = None
+
+    @model_validator(mode="after")
+    def _window_runs_forwards(self) -> Self:
+        if self.starts_on and self.ends_on and self.ends_on < self.starts_on:
+            raise ValueError("ends_on cannot be before starts_on")
+        return self
+
+    @property
+    def is_counted(self) -> bool:
+        """True when Pulse works the progress out rather than being told."""
+        return self.metric != "manual"
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == "active"
+
+    @property
+    def is_complete(self) -> bool:
+        return self.status == "completed"
+
+
+class QuestStep(PulseModel):
+    """One step the student recorded against a quest Pulse cannot count."""
+
+    id: int | None = None
+    quest_id: int | None = None
+    recorded_on: date
+    amount: int = Field(default=1, ge=1, le=1000)
+    note: str | None = Field(default=None, max_length=200)
+    created_at: str | None = None

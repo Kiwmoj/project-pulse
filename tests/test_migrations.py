@@ -30,6 +30,8 @@ EXPECTED_TABLES = {
     "exercise_sets",
     "xp_events",
     "level_milestones",
+    "quests",
+    "quest_progress",
     "schema_migrations",
 }
 
@@ -351,5 +353,71 @@ def test_achievement_rules_arrive_without_disturbing_what_was_earned(
         assert row["target"] == 1
         assert row["xp_reward"] == 0
         assert row["achieved_on"] is None
+    finally:
+        db.close()
+
+
+def test_quests_arrive_with_their_own_tables(tmp_path: Path) -> None:
+    db = Database(tmp_path / "quests.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:7])
+        assert "quests" not in db.table_names()
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        assert {"quests", "quest_progress"} <= set(db.table_names())
+        db.execute(
+            "INSERT INTO quests (title, metric, target, template) VALUES (?, ?, ?, ?)",
+            ("Three sessions", "sessions", 3, "three_sessions"),
+        )
+        row = db.query_one("SELECT * FROM quests WHERE title = 'Three sessions'")
+        assert row is not None
+        assert row["status"] == "offered"
+        assert row["xp_reward"] == 0
+        assert row["created_at"]
+    finally:
+        db.close()
+
+
+def test_a_suggestion_cannot_be_offered_twice(tmp_path: Path) -> None:
+    """The unique index is what stops a declined quest coming back."""
+    db = Database(tmp_path / "once.db")
+    db.connect()
+    try:
+        migrate(db)
+        db.execute(
+            "INSERT INTO quests (title, template, status) VALUES (?, ?, ?)",
+            ("Three sessions", "three_sessions", "declined"),
+        )
+
+        with pytest.raises(DatabaseError, match="UNIQUE constraint failed"):
+            db.execute(
+                "INSERT INTO quests (title, template) VALUES (?, ?)",
+                ("Three sessions again", "three_sessions"),
+            )
+
+        # A quest nobody suggested carries no template, and any number may exist.
+        for index in range(3):
+            db.execute("INSERT INTO quests (title) VALUES (?)", (f"Mine {index}",))
+        assert db.row_count("quests") == 4
+    finally:
+        db.close()
+
+
+def test_quest_steps_go_when_the_quest_goes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cascade.db")
+    db.connect()
+    try:
+        migrate(db)
+        quest_id = db.insert("quests", {"title": "Play badminton", "metric": "manual"})
+        db.insert(
+            "quest_progress",
+            {"quest_id": quest_id, "recorded_on": "2026-03-11", "amount": 1},
+        )
+
+        db.execute("DELETE FROM quests WHERE id = ?", (quest_id,))
+
+        assert db.row_count("quest_progress") == 0
     finally:
         db.close()

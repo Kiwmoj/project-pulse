@@ -632,13 +632,12 @@ class TrainingPage(BasePage):
         if not confirm(
             self.theme,
             title="Delete this session?",
-            body=(
+            question=(
                 f'"{session.title}" will be removed from your history, here '
                 "and in your activity feed. This cannot be undone."
             ),
             confirm_text="Delete session",
-            danger=True,
-            parent=self,
+            parent=self.window(),
         ):
             return
         try:
@@ -1079,10 +1078,9 @@ class TrainingPage(BasePage):
         if not confirm(
             self.theme,
             title="Remove this exercise?",
-            body=body,
+            question=body,
             confirm_text="Remove exercise",
-            danger=True,
-            parent=self,
+            parent=self.window(),
         ):
             return
         try:

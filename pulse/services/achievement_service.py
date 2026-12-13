@@ -29,12 +29,9 @@ from pulse.core.datetime_utils import format_full_date
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.models import Achievement, Activity
-from pulse.services.xp_service import XPService
+from pulse.services.xp_service import ACHIEVEMENT_UNLOCKED, XPService
 
 logger = get_logger(__name__)
-
-#: The experience rule every unlocked achievement pays out under.
-ACHIEVEMENT_UNLOCKED: Final[str] = "achievement_unlocked"
 
 # --------------------------------------------------------------- the rules
 

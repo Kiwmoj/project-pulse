@@ -19,6 +19,8 @@ from pulse.data.repositories import (
     ActivityRepository,
     JournalRepository,
     LevelMilestoneRepository,
+    QuestRepository,
+    QuestStepRepository,
     ScheduleRepository,
     SettingsRepository,
     UserProfileRepository,
@@ -75,6 +77,8 @@ class DataContext:
         self.achievements = AchievementRepository(db)
         self.xp = XPRepository(db)
         self.levels = LevelMilestoneRepository(db)
+        self.quests = QuestRepository(db)
+        self.quest_steps = QuestStepRepository(db)
         self.journal = JournalRepository(db)
 
     # ------------------------------------------------------------ life cycle

@@ -12,14 +12,16 @@ each be read back, which is why the rule book is printed on the page.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Final
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
-from pulse.core.datetime_utils import format_full_date, today as today_date
+from pulse.core.datetime_utils import format_full_date, format_short_date, today as today_date
 from pulse.core.logging_setup import get_logger
 from pulse.services.achievement_service import Collection, CollectionFilter
+from pulse.services.quest_service import MANUAL, QuestBoard, QuestCard, unit_for
 from pulse.services.registry import Services
 from pulse.services.xp_service import (
     DAILY_SESSION_CAP,
@@ -29,6 +31,8 @@ from pulse.services.xp_service import (
     XPRule,
     level_title,
 )
+from pulse.ui.dialogs.confirm import confirm
+from pulse.ui.dialogs.quest_dialog import QuestDialog, QuestStepDialog
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
@@ -46,8 +50,9 @@ from pulse.ui.widgets.labels import (
 from pulse.ui.widgets.layout_helpers import clear_layout, hbox, vbox
 from pulse.ui.widgets.list_row import InfoRow
 from pulse.ui.widgets.progress_meter import ProgressMeter
+from pulse.ui.widgets.quest_tile import QuestTile
 from pulse.ui.widgets.responsive_grid import build_responsive_grid
-from pulse.ui.widgets.section import PageHeader
+from pulse.ui.widgets.section import PageHeader, SectionHeader
 from pulse.ui.widgets.segmented import SegmentedControl
 from pulse.ui.widgets.spark_bars import SparkBars
 from pulse.ui.widgets.stat_tile import StatTile
@@ -58,14 +63,18 @@ logger = get_logger(__name__)
 #: The sections this page holds. Progress is the one it opens on.
 PROGRESS: Final[str] = "progress"
 COLLECTION: Final[str] = "collection"
+QUESTS: Final[str] = "quests"
 SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Progress", PROGRESS),
     ("Collection", COLLECTION),
+    ("Quests", QUESTS),
 )
-SECTIONS: Final[frozenset[str]] = frozenset({PROGRESS, COLLECTION})
+SECTIONS: Final[frozenset[str]] = frozenset({PROGRESS, COLLECTION, QUESTS})
 
 #: How wide an achievement card wants to be before the grid adds a column.
 _TILE_WIDTH: Final[int] = 300
+#: A quest card carries buttons, so it asks for a little more room.
+_QUEST_WIDTH: Final[int] = 340
 
 
 class AchievementsPage(BasePage):
@@ -89,6 +98,9 @@ class AchievementsPage(BasePage):
         self._meter: ProgressMeter | None = None
         self._section: str = PROGRESS
         self._collection_filter = CollectionFilter()
+        self._board: QuestBoard | None = None
+        #: Finished on this very read, so their meters run up once.
+        self._just_finished: frozenset[int] = frozenset()
         #: Earned on this very read, so their meters run up once.
         self._just_earned: frozenset[str] = frozenset()
 
@@ -109,9 +121,15 @@ class AchievementsPage(BasePage):
         """
         day = today_date()
         synced = self._services.xp.sync()
+        finished = self._services.quests.review(today=day)
+        self._services.quests.suggest()
         earned = self._services.achievements.review(today=day)
-        if synced.changed or earned.changed:
+        if synced.changed or earned.changed or finished.changed:
             self.data_changed.emit()
+
+        self._just_finished = frozenset(
+            quest.id for quest in finished.completed if quest.id is not None
+        )
 
         self._just_earned = frozenset(record.code for record in earned.unlocked)
         self._overview = self._services.xp.overview(
@@ -119,12 +137,14 @@ class AchievementsPage(BasePage):
             week_start=self._services.settings.week_start(),
         )
         self._collection = self._services.achievements.collection(self._collection_filter)
+        self._board = self._services.quests.board(today=day)
         self._render_progress(
             self._overview,
-            reached=synced.levels_reached + earned.levels_reached,
+            reached=synced.levels_reached + earned.levels_reached + finished.levels_reached,
             earned=earned.unlocked,
         )
         self._render_collection(self._collection)
+        self._render_quests(self._board)
 
     # -------------------------------------------------------------- scaffold
 
@@ -153,6 +173,11 @@ class AchievementsPage(BasePage):
         vbox(self._collection_host, margins=0, spacing=self._theme.metrics.section_gap)
         self.add_widget(self._collection_host)
         self._collection_host.setVisible(False)
+
+        self._quest_host = QFrame(self)
+        vbox(self._quest_host, margins=0, spacing=self._theme.metrics.section_gap)
+        self.add_widget(self._quest_host)
+        self._quest_host.setVisible(False)
         self.add_stretch()
 
     @property
@@ -163,12 +188,17 @@ class AchievementsPage(BasePage):
     def _collection_box(self):
         return self._collection_host.layout()
 
+    @property
+    def _quest_box(self):
+        return self._quest_host.layout()
+
     def _on_section(self, key: str) -> None:
         if key not in SECTIONS:  # pragma: no cover - the control offers no others
             return
         self._section = key
         self._host.setVisible(key == PROGRESS)
         self._collection_host.setVisible(key == COLLECTION)
+        self._quest_host.setVisible(key == QUESTS)
 
     # --------------------------------------------------------------- drawing
 
@@ -454,6 +484,202 @@ class AchievementsPage(BasePage):
             )
         )
 
+    # ---------------------------------------------------------------- quests
+
+    def _render_quests(self, board: QuestBoard) -> None:
+        clear_layout(self._quest_box)
+        self._quest_box.addWidget(self._quest_summary(board))
+
+        if board.active:
+            self._quest_box.addWidget(
+                SectionHeader(
+                    "On the go",
+                    hint="Counted from the day you took it on",
+                    parent=self._quest_host,
+                )
+            )
+            self._quest_box.addWidget(self._quest_grid(board.active))
+
+        if board.suggested:
+            self._quest_box.addWidget(
+                SectionHeader(
+                    "Suggested",
+                    hint="Take one on, or turn it down for good",
+                    parent=self._quest_host,
+                )
+            )
+            self._quest_box.addWidget(self._quest_grid(board.suggested))
+
+        if board.ended:
+            self._quest_box.addWidget(
+                SectionHeader(
+                    "Ran out of time",
+                    hint="Not a failure - take it on again whenever you like",
+                    parent=self._quest_host,
+                )
+            )
+            self._quest_box.addWidget(self._quest_grid(board.ended))
+
+        if board.completed:
+            self._quest_box.addWidget(
+                SectionHeader("Finished", parent=self._quest_host)
+            )
+            self._quest_box.addWidget(self._finished_quests(board.completed))
+
+        if not board.active and not board.suggested:
+            self._quest_box.addWidget(
+                EmptyState(
+                    "No quests on the go",
+                    "A quest is a challenge you choose. Write one of your own, "
+                    "or take on a suggestion - nothing here is compulsory, and "
+                    "turning one down costs nothing.",
+                    theme=self._theme,
+                    icon_name="target",
+                    compact=bool(board.completed),
+                    action_text="Set yourself a quest",
+                    on_action=self._new_quest,
+                    parent=self._quest_host,
+                )
+            )
+
+    def _quest_summary(self, board: QuestBoard) -> Card:
+        card = Card(
+            "Personal quests",
+            board.summary,
+            theme=self._theme,
+            icon_name="target",
+            parent=self._quest_host,
+        )
+        new_quest = QPushButton("New quest", card)
+        new_quest.setObjectName("PrimaryButton")
+        new_quest.clicked.connect(self._new_quest)
+        card.set_action(new_quest)
+        card.add_widget(
+            secondary(
+                "Every quest is optional, every suggestion can be turned down, "
+                "and a quest that runs out of time takes nothing away.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        return card
+
+    def _quest_grid(self, cards: tuple[QuestCard, ...]) -> QWidget:
+        tiles = []
+        for card in cards:
+            tile = QuestTile(
+                card,
+                self._theme,
+                animate=card.id in self._just_finished,
+                parent=self._quest_host,
+            )
+            tile.accepted.connect(self._accept_quest)
+            tile.declined.connect(self._decline_quest)
+            tile.step_logged.connect(self._log_step)
+            tile.edit_requested.connect(self._edit_quest)
+            tile.remove_requested.connect(self._remove_quest)
+            tile.restarted.connect(self._restart_quest)
+            tiles.append(tile)
+        return build_responsive_grid(
+            tiles,
+            columns=2,
+            min_item_width=_QUEST_WIDTH,
+            gap=16,
+            parent=self._quest_host,
+        )
+
+    def _finished_quests(self, cards: tuple[QuestCard, ...]) -> Card:
+        card = Card(
+            "What you have seen through",
+            f"{len(cards)} finished",
+            theme=self._theme,
+            icon_name="check-circle",
+            parent=self._quest_host,
+        )
+        for entry in cards:
+            card.add_widget(
+                InfoRow(
+                    entry.title,
+                    meta=_finished_meta(entry),
+                    theme=self._theme,
+                    icon_name="check",
+                    trailing_badge=entry.reward_display if entry.quest.xp_reward else None,
+                    badge_variant="violet",
+                    parent=card,
+                )
+            )
+        return card
+
+    # --------------------------------------------------------- quest actions
+
+    def _new_quest(self) -> None:
+        day = today_date()
+        dialog = QuestDialog(self._theme, today=day, parent=self.window())
+        if not dialog.exec():
+            return
+        self._services.quests.create(dialog.result_quest(), today=day)
+        dialog.deleteLater()
+        self.reload()
+        self.data_changed.emit()
+
+    def _edit_quest(self, quest_id: int) -> None:
+        quest = self._services.data.quests.get(quest_id)
+        if quest is None:  # pragma: no cover - the tile was built from a row
+            return
+        dialog = QuestDialog(
+            self._theme, quest=quest, today=today_date(), parent=self.window()
+        )
+        if not dialog.exec():
+            return
+        self._services.quests.update(dialog.result_quest())
+        dialog.deleteLater()
+        self.reload()
+
+    def _accept_quest(self, quest_id: int) -> None:
+        self._services.quests.accept(quest_id, today=today_date())
+        self.reload()
+
+    def _decline_quest(self, quest_id: int) -> None:
+        """Turned down for good, with no second asking and no penalty."""
+        self._services.quests.decline(quest_id)
+        self.reload()
+
+    def _restart_quest(self, quest_id: int) -> None:
+        self._services.quests.restart(quest_id, today=today_date())
+        self.reload()
+
+    def _log_step(self, quest_id: int) -> None:
+        quest = self._services.data.quests.get(quest_id)
+        if quest is None or quest.metric != MANUAL:  # pragma: no cover - guarded
+            return
+        dialog = QuestStepDialog(
+            self._theme, quest=quest, today=today_date(), parent=self.window()
+        )
+        if not dialog.exec():
+            return
+        self._services.quests.log_step(quest_id, day=dialog.day, note=dialog.note)
+        dialog.deleteLater()
+        self.reload()
+        self.data_changed.emit()
+
+    def _remove_quest(self, quest_id: int) -> None:
+        quest = self._services.data.quests.get(quest_id)
+        if quest is None:  # pragma: no cover - the tile was built from a row
+            return
+        if not confirm(
+            self._theme,
+            title="Remove this quest?",
+            question=(
+                f'"{quest.title}" will be taken off the board, along with any '
+                "steps you marked off against it. This cannot be undone."
+            ),
+            confirm_text="Remove quest",
+            parent=self.window(),
+        ):
+            return
+        self._services.quests.remove(quest_id)
+        self.reload()
+
     def _collection_summary(self, collection: Collection) -> Card:
         card = Card(
             "The collection",
@@ -614,3 +840,16 @@ def _history_caption(overview: XPOverview) -> str:
         )
     days = "day" if active == 1 else "days"
     return f"{total} XP across {active} {days} in the last {HISTORY_DAYS}."
+
+
+def _finished_meta(card: QuestCard) -> str:
+    """What a finished quest asked for, and when it was finished."""
+    quest = card.quest
+    when = quest.completed_at[:10] if quest.completed_at else None
+    asked = f"{quest.target} {unit_for(quest.metric, quest.target)}"
+    if when:
+        try:
+            return f"{asked} - finished {format_short_date(date.fromisoformat(when))}"
+        except ValueError:  # pragma: no cover - stored dates are ISO
+            pass
+    return asked

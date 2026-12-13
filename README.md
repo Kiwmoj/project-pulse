@@ -5,7 +5,8 @@
 This build carries the application shell and design system, the local
 database, and five working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, and **Achievements**, the experience, levels and achievement collection. Analytics and
+library, and **Achievements**, the experience, levels, achievement collection and
+personal quests. Analytics and
 Journal are scheduled for later phases and are represented here by honest empty
 states rather than placeholder controls.
 
@@ -236,6 +237,28 @@ days out of seven, and the catalogue stops at five. An achievement already
 earned stays earned if the sessions behind it are later deleted — the
 experience goes with them, the day happened.
 
+#### Personal quests
+Challenges the student chooses. Pulse suggests a few — three sessions this
+week, try something you have never recorded, a study break on three days, play
+a sport, three mobility sessions, an easy hour — and each suggestion carries
+**Accept** and **Not for me** with the same weight. Turning one down is a
+decision, not a snooze: it keeps its row and is never offered again. You can
+also write your own, in your words, counted however you choose, with or
+without a deadline, and change it afterwards.
+
+**A quest counts from the day you take it on**, not from your back catalogue:
+a window opens on acceptance and closes on its last day, so finishing one
+means something. Sessions, minutes, separate days and kinds never recorded
+before are all counted from the records; anything Pulse cannot honestly count
+— "play a recreational sport with the club" — is a manual quest, where you
+mark the step off yourself with the day and a note, and that record is the
+progress. The form says which of the two it will be before you take it on.
+
+**A window that runs out is not a failure.** The quest moves to "Ran out of
+time" with what you did do, nothing is deducted, nothing is scored, and one
+click takes it on again from today. Finishing one pays its experience exactly
+once, under its own name in the ledger.
+
 ### Forms and dialogs
 Custom frameless dialogs rather than Qt's defaults: a header, the fields, and
 a footer whose primary button is the default. Validation is shown on the field
@@ -292,6 +315,11 @@ blocking it, because timetables genuinely overlap.
   start-up; the rows keep the unlock and the day it was earned. A row from an
   older build whose rule is gone is left alone rather than deleted, and is not
   counted in a total no card adds up to.
+* A quest row records what happened to it as well as what it asks: offered,
+  accepted, finished or turned down, each with its date. A suggestion can
+  exist only once, enforced by a unique index rather than by a check in code,
+  which is what makes "not for me" final. Steps recorded against a manual
+  quest are deleted with it.
 
 ### Settings
 Appearance (theme, density), preferences (display name, start page, week
@@ -342,6 +370,7 @@ pulse/
 │   ├── strength_service.py     exercise catalogue, logged sets, progression
 │   ├── xp_service.py           the experience rules, the ledger and levels
 │   ├── achievement_service.py  the achievement catalogue and its unlocking
+│   ├── quest_service.py        personal quests: suggesting, counting, finishing
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -362,8 +391,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 20,600 lines of Python across 120 modules, plus 6,500 lines of
-tests in 20 test modules.
+Roughly 22,200 lines of Python across 124 modules, plus 7,400 lines of
+tests in 22 test modules.
 
 ---
 
@@ -373,7 +402,7 @@ tests in 20 test modules.
 python -m pytest
 ```
 
-542 tests, all passing, covering:
+600 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -396,7 +425,8 @@ python -m pytest
 | Training page, its three sections, plan, exercise and session forms, treadmill records, the strength lab | `test_training_interface.py` |
 | Experience rules, the daily cap, levels and their dates, re-valuing and revoking, duplicate rewards, persistence | `test_xp_service.py` |
 | Achievement rules, unlocking once, dating from the records, shelves and filters, persistence | `test_achievement_service.py` |
-| Achievements page: the level card, the rule book, the collection and its filters, experience earned from existing records without a button | `test_achievements_interface.py` |
+| Quests: suggesting without repeating, windows, every metric, finishing once, running out, persistence | `test_quest_service.py` |
+| Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 
