@@ -572,3 +572,150 @@ def test_the_header_search_finds_a_plan_and_opens_it(window: MainWindow) -> None
     assert window.current_page_key == "training"
     page = window._pages["training"]  # noqa: SLF001
     assert [card.plan.name for card in page.findChildren(PlanCard)] == ["Full body base"]
+
+
+# --------------------------------------------------- the treadmill section
+
+
+def _seed_treadmill(context: DataContext) -> None:
+    for offset, minutes, distance, incline in (
+        (0, 35, 6.8, 4.0),
+        (3, 40, 7.5, 1.5),
+        (9, 25, 4.0, None),
+    ):
+        context.activities.add(
+            Activity(
+                title="Treadmill session",
+                activity_type="treadmill",
+                occurred_on=TODAY - timedelta(days=offset),
+                duration_minutes=minutes,
+                distance_km=distance,
+                incline_percent=incline,
+            )
+        )
+
+
+def test_the_page_opens_on_plans(window: MainWindow) -> None:
+    page = _training_page(window)
+    assert page.section == "plans"
+    # isVisibleTo, not isVisible: the fixture never shows the window, so
+    # nothing in it is on screen and isVisible would be False either way.
+    assert page._plans_host.isVisibleTo(page)  # noqa: SLF001
+    assert not page._treadmill_host.isVisibleTo(page)  # noqa: SLF001
+
+
+def test_switching_sections_swaps_what_is_on_screen(window: MainWindow) -> None:
+    page = _training_page(window)
+    page._sections.set_current("treadmill")  # noqa: SLF001
+    page._on_section("treadmill")  # noqa: SLF001
+
+    assert page.section == "treadmill"
+    assert page._treadmill_host.isVisibleTo(page)  # noqa: SLF001
+    assert not page._plans_host.isVisibleTo(page)  # noqa: SLF001
+    # "Create plan" belongs to the library, not to a treadmill session.
+    assert not page._create.isVisibleTo(page)  # noqa: SLF001
+
+
+def test_an_empty_treadmill_section_says_so_and_offers_to_record(
+    window: MainWindow,
+) -> None:
+    page = _training_page(window)
+    page._on_section("treadmill")  # noqa: SLF001
+
+    empty = page._treadmill_host.findChildren(EmptyState)  # noqa: SLF001
+    assert len(empty) == 1
+    assert "No treadmill sessions yet" in _text_of(empty[0])
+    assert any(
+        "Record a treadmill session" in button.text()
+        for button in empty[0].findChildren(QPushButton)
+    )
+
+
+def test_recorded_sessions_fill_the_section(
+    qt_app, trained: DataContext, settings: SettingsService
+) -> None:
+    _seed_treadmill(trained)
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    main_window = MainWindow(theme, Services.build(trained, settings))
+    main_window.resize(1440, 900)
+    try:
+        page = _training_page(main_window)
+        page._on_section("treadmill")  # noqa: SLF001
+
+        assert page._overview is not None  # noqa: SLF001
+        assert page._overview.summary.sessions == 3  # noqa: SLF001
+        assert not page._treadmill_host.findChildren(EmptyState)  # noqa: SLF001
+
+        rows = page._treadmill_host.findChildren(ActivityRow)  # noqa: SLF001
+        assert len(rows) == 3
+
+        text = _text_of(page._treadmill_host)  # noqa: SLF001
+        assert "Personal records" in text
+        assert "Furthest" in text and "7.5 km" in text
+        assert "Steepest" in text and "4%" in text
+    finally:
+        _destroy(main_window, qt_app)
+
+
+def test_a_record_nothing_measured_is_not_shown(
+    qt_app, trained: DataContext, settings: SettingsService
+) -> None:
+    """One session with no distance: a longest, but no furthest or fastest."""
+    trained.activities.add(
+        Activity(
+            title="Treadmill walk",
+            activity_type="treadmill",
+            occurred_on=TODAY,
+            duration_minutes=20,
+        )
+    )
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    main_window = MainWindow(theme, Services.build(trained, settings))
+    main_window.resize(1440, 900)
+    try:
+        page = _training_page(main_window)
+        page._on_section("treadmill")  # noqa: SLF001
+        text = _text_of(page._treadmill_host)  # noqa: SLF001
+        assert "Longest session" in text
+        assert "Furthest" not in text
+        assert "Fastest average" not in text
+        assert "Steepest" not in text
+    finally:
+        _destroy(main_window, qt_app)
+
+
+def test_the_trend_switches_between_weeks_and_months(
+    qt_app, trained: DataContext, settings: SettingsService
+) -> None:
+    _seed_treadmill(trained)
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    main_window = MainWindow(theme, Services.build(trained, settings))
+    main_window.resize(1440, 900)
+    try:
+        page = _training_page(main_window)
+        page._on_section("treadmill")  # noqa: SLF001
+        assert page._grain_key == "week"  # noqa: SLF001
+        weekly = page._trend._series  # noqa: SLF001
+        assert weekly is not None and weekly.grain == "week"
+
+        page._on_grain("month")  # noqa: SLF001
+        monthly = page._trend._series  # noqa: SLF001
+        assert monthly is not None and monthly.grain == "month"
+        assert page._trend_caption.text()  # noqa: SLF001
+    finally:
+        _destroy(main_window, qt_app)
+
+
+def test_opening_a_plan_from_search_returns_to_the_plans_section(
+    window: MainWindow, trained: DataContext
+) -> None:
+    page = _training_page(window)
+    page._on_section("treadmill")  # noqa: SLF001
+    assert page.section == "treadmill"
+
+    page.reveal_record(_plan_id(trained, "Evening mobility"))
+    assert page.section == "plans"
+    assert page._plans_host.isVisibleTo(page)  # noqa: SLF001

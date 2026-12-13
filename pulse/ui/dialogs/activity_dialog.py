@@ -53,6 +53,7 @@ class ActivityDialog(PulseDialog):
         activity: Activity | None = None,
         suggestion: Suggestion | None = None,
         plan: PlanStart | None = None,
+        activity_type: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         editing = activity is not None
@@ -174,6 +175,12 @@ class ActivityDialog(PulseDialog):
             self._load_plan(plan)
         elif suggestion is not None:
             self._load_suggestion(suggestion)
+        elif activity_type is not None:
+            # Opened from a section that is about one kind of session, so the
+            # form starts on that kind. It is still a choice, not a lock.
+            index = self._type.findData(activity_type)
+            if index >= 0:
+                self._type.setCurrentIndex(index)
         self._sync_distance()
         self._title.setFocus(Qt.FocusReason.OtherFocusReason)
 

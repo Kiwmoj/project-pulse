@@ -116,6 +116,9 @@ slot to add one at that day and time. Categories — lesson, study, sport, club,
 exam, other — each carry their own colour.
 
 ### Training
+Two sections, picked at the top of the page: **Plans** and **Treadmill**.
+
+#### Plans
 The plan library. A plan is built once — a name, what kind of session it is, a
 target duration, a description and the exercises in it, each with optional
 sets, reps, load, rest and a cue — and reordered, edited or deleted from the
@@ -130,6 +133,18 @@ they averaged. That is the only thing the page claims about use. There is no
 adherence percentage and no plan streak, because no record backs one; a plan
 that has never been started says exactly that. An activity that merely happens
 to share a plan's name is not counted as a use of it.
+
+#### Treadmill
+Treadmill sessions read back the way the machine reports them: total time,
+distance, and average speed taken over every session together rather than as a
+mean of means. Personal records — longest, furthest, fastest average and
+steepest — each name the session that set them and when. A record no session
+has set is absent rather than shown as a zero, so a library with no distance on
+it offers no furthest run. The trend below switches between weeks and months;
+a period with nothing in it is drawn empty rather than filled in to make the
+line continuous. Sessions can be recorded, edited and deleted here, and they
+are ordinary activities, so they also appear in the feed, the weekly chart and
+the search.
 
 Deleting a plan removes its exercises but keeps the sessions it produced —
 those happened — and the confirmation says so before anything is removed.
@@ -224,6 +239,7 @@ pulse/
 │   ├── activity_service.py     the feed, its filters and its summaries
 │   ├── schedule_service.py     the week, overlap layout and free gaps
 │   ├── training_service.py     the plan library and the use plans have had
+│   ├── treadmill_service.py    treadmill totals, records and trends
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -255,7 +271,7 @@ in 16 test modules.
 python -m pytest
 ```
 
-361 tests, all passing, covering:
+390 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -273,7 +289,8 @@ python -m pytest
 | Feed filters, week layout, free gaps, recommendations, search | `test_services.py` |
 | Feed page, dialogs and validation, calendar clicks, transitions | `test_interface_redesign.py` |
 | Plan library, filters, usage counted from activities, atomic saves | `test_training_service.py` |
-| Training page, plan and exercise forms, starting a plan, deleting one | `test_training_interface.py` |
+| Treadmill totals, personal records, weekly and monthly trends | `test_treadmill_service.py` |
+| Training page, its two sections, plan and exercise forms, treadmill records | `test_training_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

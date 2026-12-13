@@ -342,6 +342,33 @@ def test_no_page_clips_text_with_real_records(populated_window, qt_app, width) -
     assert clipped == []
 
 
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_treadmill_section_fits_the_window(populated_window, qt_app, width) -> None:
+    """The sweep above only ever sees the section a page opens on."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("training")
+    _settle(qt_app)
+
+    page = populated_window._pages["training"]  # noqa: SLF001
+    page._on_section("treadmill")  # noqa: SLF001
+    _settle(qt_app)
+    assert page.section == "treadmill"
+    assert page._overview is not None  # noqa: SLF001
+    assert page._overview.has_records, "the demo records include treadmill sessions"  # noqa: SLF001
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+
+    clipped = [
+        (label.objectName(), label.text()[:40])
+        for label in page._treadmill_host.findChildren(QLabel)  # noqa: SLF001
+        if label.isVisible()
+        and label.wordWrap()
+        and label.heightForWidth(label.width()) > label.height()
+    ]
+    assert clipped == []
+
+
 # ------------------------------------------------------------- the reflowing grid
 
 

@@ -12,6 +12,8 @@ words: a library with no plans at all, and a filter that matches none of them.
 
 from __future__ import annotations
 
+from typing import Final
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
@@ -21,6 +23,11 @@ from pulse.core.logging_setup import get_logger
 from pulse.data.models import Activity, Workout, WorkoutExercise
 from pulse.services.catalog import WORKOUT_FOCUSES
 from pulse.services.registry import Services
+from pulse.services.treadmill_service import (
+    TREADMILL_TYPE,
+    TreadmillOverview,
+    TrendSeries,
+)
 from pulse.services.training_service import (
     PLAN_SORT_CHOICES,
     PlanFilter,
@@ -33,11 +40,13 @@ from pulse.ui.dialogs.plan_dialog import PlanDialog
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.activity_row import ActivityRow
 from pulse.ui.widgets.card import Card
+from pulse.ui.widgets.charts import TrendChart, series_caption
 from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.flow_row import FlowRow
-from pulse.ui.widgets.labels import styled_label
+from pulse.ui.widgets.labels import caption, styled_label
 from pulse.ui.widgets.layout_helpers import clear_layout, hbox, vbox
 from pulse.ui.widgets.plan_card import PlanCard
 from pulse.ui.widgets.responsive_grid import build_responsive_grid
@@ -47,6 +56,21 @@ from pulse.ui.widgets.segmented import SegmentedControl
 from pulse.ui.widgets.stat_tile import StatTile
 
 logger = get_logger(__name__)
+
+
+#: The sections this page holds. Plans is the one it opens on.
+PLANS: Final[str] = "plans"
+TREADMILL: Final[str] = "treadmill"
+SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
+    ("Plans", PLANS),
+    ("Treadmill", TREADMILL),
+)
+
+#: The grains the treadmill trend can be read at.
+GRAIN_CHOICES: Final[tuple[tuple[str, str], ...]] = (
+    ("Weekly", "week"),
+    ("Monthly", "month"),
+)
 
 
 class TrainingPage(BasePage):
@@ -67,6 +91,9 @@ class TrainingPage(BasePage):
         self._services = services
         self._filter = PlanFilter()
         self._library: PlanLibrary | None = None
+        self._overview: TreadmillOverview | None = None
+        self._section: str = PLANS
+        self._grain_key: str = "week"
         self._chips: list[FilterChip] = []
 
         self._build_static()
@@ -78,11 +105,47 @@ class TrainingPage(BasePage):
         self.reload()
 
     def reload(self) -> None:
+        """Re-read everything on the page and redraw it."""
+        self._reload_plans()
+        self._reload_treadmill()
+
+    def _reload_plans(self) -> None:
         """Re-read the library with the current filter and redraw it."""
         self._library = self._services.training.library(self._filter)
         self._render_summary(self._library)
         self._render_plans(self._library)
         self._sync_controls(self._library)
+
+    def _reload_treadmill(self) -> None:
+        """Re-read the treadmill sessions and redraw that section."""
+        self._overview = self._services.treadmill.overview(
+            week_start=self._services.settings.week_start()
+        )
+        self._render_treadmill(self._overview)
+
+    # ------------------------------------------------------------- sections
+
+    def _on_section(self, key: str) -> None:
+        self._show_section(key)
+
+    def _show_section(self, key: str) -> None:
+        """Swap which section is on screen. Only one is ever built up."""
+        self._section = key if key in {PLANS, TREADMILL} else PLANS
+        plans = self._section == PLANS
+        self._plans_host.setVisible(plans)
+        self._treadmill_host.setVisible(not plans)
+        # "Create plan" belongs to the library, not to a treadmill session.
+        self._create.setVisible(plans)
+        self._sections.set_current(self._section)
+        if plans:
+            self._sync_controls(self._library) if self._library else None
+        else:
+            self._describe_treadmill(self._overview)
+
+    @property
+    def section(self) -> str:
+        """Which section is on screen. Used by tests and by the shell."""
+        return self._section
 
     @property
     def library(self) -> PlanLibrary | None:
@@ -103,19 +166,37 @@ class TrainingPage(BasePage):
         create.setObjectName("PrimaryButton")
         create.setCursor(Qt.CursorShape.PointingHandCursor)
         create.clicked.connect(lambda: self.open_plan_dialog())
+        self._create = create
         self._header.add_action(create)
         self.add_widget(self._header)
 
-        self._summary_host = QFrame(self)
+        picker = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=self)
+        self._sections = SegmentedControl(SECTION_CHOICES, current=PLANS, parent=self)
+        self._sections.changed.connect(self._on_section)
+        picker.add_widget(self._sections)
+        self.add_widget(picker)
+
+        gap = self.theme.metrics.section_gap
+        self._plans_host = QWidget(self)
+        plans = vbox(self._plans_host, margins=0, spacing=gap)
+
+        self._summary_host = QFrame(self._plans_host)
         self._summary_layout = vbox(self._summary_host, margins=0, spacing=0)
-        self.add_widget(self._summary_host)
+        plans.addWidget(self._summary_host)
 
-        self.add_widget(self._build_toolbar())
+        plans.addWidget(self._build_toolbar())
 
-        self._list_host = QFrame(self)
+        self._list_host = QFrame(self._plans_host)
         self._list_layout = vbox(self._list_host, margins=0, spacing=self.theme.metrics.card_gap)
-        self.add_widget(self._list_host)
+        plans.addWidget(self._list_host)
+        self.add_widget(self._plans_host)
+
+        self._treadmill_host = QWidget(self)
+        self._treadmill_layout = vbox(self._treadmill_host, margins=0, spacing=gap)
+        self.add_widget(self._treadmill_host)
+
         self.add_stretch()
+        self._show_section(PLANS)
 
     def _build_toolbar(self) -> QWidget:
         bar = QFrame(self)
@@ -291,24 +372,245 @@ class TrainingPage(BasePage):
                 "Reusable plans you can start whenever your week allows."
             )
 
+    # ---------------------------------------------------- treadmill section
+
+    def _render_treadmill(self, overview: TreadmillOverview | None) -> None:
+        """Draw the treadmill section from the sessions actually recorded."""
+        clear_layout(self._treadmill_layout)
+        if overview is None or not overview.has_records:
+            self._treadmill_layout.addWidget(self._no_treadmill_sessions())
+            return
+
+        self._treadmill_layout.addWidget(self._treadmill_figures(overview))
+        records = self._treadmill_records(overview)
+        if records is not None:
+            self._treadmill_layout.addWidget(records)
+        self._treadmill_layout.addWidget(self._treadmill_trend(overview))
+        self._treadmill_layout.addWidget(self._treadmill_history(overview))
+
+    def _no_treadmill_sessions(self) -> QWidget:
+        card = Card(theme=self.theme, parent=self)
+        card.add_widget(
+            EmptyState(
+                "No treadmill sessions yet",
+                "Record one and this fills with your own distance, speed and "
+                "gradient, the figures the machine reports. A treadmill "
+                "session is an activity like any other, so it also appears "
+                "in your feed, your weekly chart and your search.",
+                theme=self.theme,
+                icon_name="treadmill",
+                action_text="Record a treadmill session",
+                on_action=self._record_treadmill,
+                parent=card,
+            )
+        )
+        return card
+
+    def _treadmill_figures(self, overview: TreadmillOverview) -> QWidget:
+        """Totals, each one divided out of records that exist."""
+        summary = overview.summary
+        speed = summary.average_speed_kmh
+        tiles: list[QWidget] = [
+            StatTile(
+                "Sessions",
+                str(summary.sessions),
+                hint="Recorded on the treadmill",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Total time",
+                format_duration(summary.total_minutes),
+                hint=f"{format_duration(summary.average_session_minutes)} a session",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Distance",
+                f"{summary.total_distance_km:g} km" if summary.total_distance_km else "-",
+                hint="Where it was measured",
+                theme=self.theme,
+                parent=self,
+            ),
+            StatTile(
+                "Average speed",
+                f"{speed:.1f} km/h" if speed is not None else "-",
+                hint="Across every session together",
+                theme=self.theme,
+                parent=self,
+            ),
+        ]
+        return build_responsive_grid(
+            tiles,
+            columns=len(tiles),
+            min_item_width=180,
+            gap=self.theme.metrics.grid_gap,
+            parent=self,
+        )
+
+    def _treadmill_records(self, overview: TreadmillOverview) -> QWidget | None:
+        """Personal bests. Absent entirely when no session has set one."""
+        if not overview.records:
+            return None
+        card = Card(
+            "Personal records",
+            "The best each session has set, and when",
+            theme=self.theme,
+            icon_name="achievements",
+            parent=self,
+        )
+        rows = FlowRow(horizontal_spacing=24, vertical_spacing=12, parent=card)
+        for record in overview.records:
+            holder = QWidget(card)
+            column = vbox(holder, margins=0, spacing=2)
+            column.addWidget(styled_label(record.value, "PlanStatValue", parent=holder))
+            column.addWidget(styled_label(record.label, "PlanStatLabel", parent=holder))
+            column.addWidget(
+                caption(format_relative_date(record.occurred_on), parent=holder)
+            )
+            rows.add_widget(holder)
+        card.add_widget(rows)
+        return card
+
+    def _treadmill_trend(self, overview: TreadmillOverview) -> QWidget:
+        card = Card(
+            "Over time",
+            "Recorded minutes per period",
+            theme=self.theme,
+            icon_name="analytics",
+            parent=self,
+        )
+        picker = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=card)
+        self._grain = SegmentedControl(GRAIN_CHOICES, current=self._grain_key, parent=card)
+        self._grain.changed.connect(self._on_grain)
+        picker.add_widget(self._grain)
+        card.add_widget(picker)
+
+        self._trend = TrendChart(self.theme, parent=card)
+        card.add_widget(self._trend)
+        self._trend_caption = caption("", parent=card, wrap=True)
+        card.add_widget(self._trend_caption)
+        self._draw_trend(overview)
+        return card
+
+    def _draw_trend(self, overview: TreadmillOverview | None) -> None:
+        if overview is None:
+            return
+        series: TrendSeries = (
+            overview.monthly if self._grain_key == "month" else overview.weekly
+        )
+        self._trend.set_series(series)
+        self._trend_caption.setText(series_caption(series))
+
+    def _on_grain(self, key: str) -> None:
+        self._grain_key = key if key in {"week", "month"} else "week"
+        self._draw_trend(self._overview)
+
+    def _treadmill_history(self, overview: TreadmillOverview) -> QWidget:
+        shown = len(overview.recent)
+        total = overview.summary.sessions
+        subtitle = (
+            f"The {shown} most recent of {total}"
+            if shown < total
+            else ("Every session" if total > 1 else "The one session so far")
+        )
+        card = Card(
+            "Sessions",
+            subtitle,
+            theme=self.theme,
+            icon_name="treadmill",
+            parent=self,
+        )
+        for session in overview.recent:
+            row = ActivityRow(session, self.theme, show_actions=True, parent=card)
+            row.edit_requested.connect(self._edit_session)
+            row.delete_requested.connect(self._delete_session)
+            card.add_widget(row)
+        return card
+
+    def _describe_treadmill(self, overview: TreadmillOverview | None) -> None:
+        """The header line while the treadmill section is on screen."""
+        if overview is None or not overview.has_records:
+            self._header.set_description(
+                "Treadmill sessions you record, read back the way the machine "
+                "reports them."
+            )
+            return
+        summary = overview.summary
+        sentence = (
+            f"{summary.sessions} "
+            f"{'session' if summary.sessions == 1 else 'sessions'} recorded, "
+            f"{format_duration(summary.total_minutes)} in all"
+        )
+        if summary.total_distance_km:
+            sentence += f" over {summary.total_distance_km:g} km"
+        self._header.set_description(sentence + ".")
+
+    # -------------------------------------------------- treadmill edits
+
+    def _record_treadmill(self) -> None:
+        """Record a session, starting the form on the treadmill type."""
+        dialog = ActivityDialog(self.theme, activity_type=TREADMILL_TYPE, parent=self)
+        if dialog.exec():
+            self._record(dialog.result_activity())
+
+    def _edit_session(self, activity_id: int) -> None:
+        session = self._services.data.activities.get(activity_id)
+        if session is None:
+            return
+        dialog = ActivityDialog(self.theme, activity=session, parent=self)
+        if not dialog.exec():
+            return
+        try:
+            self._services.activity.update(dialog.result_activity())
+        except PulseError as error:
+            self._show_error("That session could not be saved", error)
+            return
+        self.reload()
+        self.data_changed.emit()
+
+    def _delete_session(self, activity_id: int) -> None:
+        session = self._services.data.activities.get(activity_id)
+        if session is None:
+            return
+        if not confirm(
+            self.theme,
+            title="Delete this session?",
+            body=(
+                f'"{session.title}" will be removed from your history, here '
+                "and in your activity feed. This cannot be undone."
+            ),
+            confirm_text="Delete session",
+            danger=True,
+            parent=self,
+        ):
+            return
+        try:
+            self._services.activity.delete(activity_id)
+        except PulseError as error:
+            self._show_error("That session could not be deleted", error)
+            return
+        self.reload()
+        self.data_changed.emit()
+
     # --------------------------------------------------------------- filters
 
     def _on_search(self, text: str) -> None:
         self._filter = self._filter.with_search(text)
-        self.reload()
+        self._reload_plans()
 
     def _on_sort(self, sort: str) -> None:
         self._filter = self._filter.with_sort(sort)
-        self.reload()
+        self._reload_plans()
 
     def _on_focus(self, key: str) -> None:
         self._filter = self._filter.with_focus_toggled(key)
-        self.reload()
+        self._reload_plans()
 
     def _on_clear(self) -> None:
         self._filter = self._filter.cleared()
         self._search.clear()
-        self.reload()
+        self._reload_plans()
 
     # ------------------------------------------------------- external entry
 
@@ -317,6 +619,7 @@ class TrainingPage(BasePage):
         plan = self._services.training.plan(record_id)
         if plan is None:
             return
+        self._show_section(PLANS)
         self._filter = PlanFilter(sort=self._filter.sort)
         self._search.clear()
         self._library = self._services.training.library(self._filter)

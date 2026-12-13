@@ -18,6 +18,7 @@ from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
 from pulse.services.settings_service import SettingsService
 from pulse.services.training_service import TrainingService
+from pulse.services.treadmill_service import TreadmillService
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,7 @@ class Services:
     activity: ActivityService
     schedule: ScheduleService
     training: TrainingService
+    treadmill: TreadmillService
     recommendations: RecommendationService
     search: SearchService
 
@@ -45,6 +47,7 @@ class Services:
             activity=ActivityService(data),
             schedule=schedule,
             training=TrainingService(data),
+            treadmill=TreadmillService(data),
             recommendations=RecommendationService(data, schedule),
             search=SearchService(data),
         )

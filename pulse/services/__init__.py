@@ -18,6 +18,12 @@ from pulse.services.training_service import (
     TrainingPlan,
     TrainingService,
 )
+from pulse.services.treadmill_service import (
+    TreadmillOverview,
+    TreadmillService,
+    TreadmillSummary,
+    TrendSeries,
+)
 
 __all__ = [
     "ActivityFeed",
@@ -37,5 +43,9 @@ __all__ = [
     "Suggestion",
     "TrainingPlan",
     "TrainingService",
+    "TreadmillOverview",
+    "TreadmillService",
+    "TreadmillSummary",
+    "TrendSeries",
     "WeekSchedule",
 ]
