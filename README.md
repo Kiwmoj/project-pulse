@@ -252,7 +252,7 @@ in 16 test modules.
 python -m pytest
 ```
 
-332 tests, all passing, covering:
+350 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -266,7 +266,7 @@ python -m pytest
 | Tokens, themes, stylesheet generation, navigation model | `test_design_system.py` |
 | Date, time and duration helpers | `test_datetime_utils.py` |
 | Window, navigation, settings round-trips, CLI | `test_application.py` |
-| Wrapping, clipping and grid reflow at 1024-1440px, Training in all three themes | `test_layout.py` |
+| Wrapping, clipping and grid reflow at 1024-1440px; every page against real records in all three themes | `test_layout.py` |
 | Feed filters, week layout, free gaps, recommendations, search | `test_services.py` |
 | Feed page, dialogs and validation, calendar clicks, transitions | `test_interface_redesign.py` |
 | Plan library, filters, usage counted from activities, atomic saves | `test_training_service.py` |

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QLabel
 
 from pulse.config.constants import MIN_WINDOW_SIZE
 from pulse.data.context import DataContext
+from pulse.data.demo_data import seed_demo_data
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
@@ -267,6 +268,78 @@ def test_the_training_summary_keeps_at_least_one_column(
     grids = page.findChildren(ResponsiveGrid)
     assert grids, "the library summary is built from a reflowing grid"
     assert all(grid.columns >= 1 for grid in grids)
+
+
+# ------------------------------------------- every page, against real records
+
+
+@pytest.fixture(params=sorted(THEMES))
+def populated_window(
+    request, qt_app, context: DataContext, settings: SettingsService
+) -> Iterator[MainWindow]:
+    """A window on a full set of demo records, in each theme in turn.
+
+    The other sweeps run against an empty database, where a page cannot
+    overflow because there is nothing on it. These ones carry the demo
+    records plus a plan library, which is what the pages have to lay out in
+    front of a real student.
+    """
+    settings.set_theme_key(request.param)
+    seed_demo_data(context)
+    _seed_training_library(context)
+    yield from _show(qt_app, context, settings)
+
+
+def _overflowing_pages(window: MainWindow, qt_app) -> list[str]:
+    """Every page whose content is wider than the window can show."""
+    too_wide: list[str] = []
+    for spec in NAV_PAGES:
+        window.navigate(spec.key)
+        _settle(qt_app)
+        scroll = getattr(window._pages[spec.key], "_scroll", None)  # noqa: SLF001
+        if scroll is None:
+            continue
+        content = scroll.widget().width()
+        viewport = scroll.viewport().width()
+        if content > viewport:
+            too_wide.append(f"{spec.key} needs {content} but has {viewport}")
+    return too_wide
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_no_page_scrolls_sideways_with_real_records(
+    populated_window, qt_app, width
+) -> None:
+    """Nothing is pushed out of reach at the smallest window we support.
+
+    These pages have sideways scrolling switched off, so content wider than
+    the viewport is not scrolled to - it is cut off and unreachable.
+    """
+    populated_window.resize(width, 760)
+    _settle(qt_app)
+
+    assert _overflowing_pages(populated_window, qt_app) == []
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_no_page_clips_text_with_real_records(populated_window, qt_app, width) -> None:
+    populated_window.resize(width, 760)
+    _settle(qt_app)
+
+    clipped: list[str] = []
+    for spec in NAV_PAGES:
+        populated_window.navigate(spec.key)
+        _settle(qt_app)
+        page = populated_window._pages[spec.key]  # noqa: SLF001
+        clipped.extend(
+            f"{spec.key}/{label.objectName()}: {label.text()[:40]!r} "
+            f"needs {label.heightForWidth(label.width())} has {label.height()}"
+            for label in page.findChildren(QLabel)
+            if label.isVisible()
+            and label.wordWrap()
+            and label.heightForWidth(label.width()) > label.height()
+        )
+    assert clipped == []
 
 
 # ------------------------------------------------------------- the reflowing grid

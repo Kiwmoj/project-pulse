@@ -34,6 +34,7 @@ from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.activity_row import ActivityRow
 from pulse.ui.widgets.card import Card
 from pulse.ui.widgets.chip import FilterChip
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.labels import caption, styled_label
 from pulse.ui.widgets.layout_helpers import clear_layout, divider, hbox, vbox
@@ -118,23 +119,26 @@ class ActivityPage(BasePage):
         padding = self.theme.metrics.card_padding - 4
         layout = vbox(bar, margins=padding, spacing=11)
 
-        top = hbox(spacing=10)
+        # Search, then the selectors, then the type chips, each on its own line.
+        # A 1024-pixel window leaves the page about 760 pixels once the sidebar
+        # is taken out, which is less than the two selectors and eight chips
+        # need side by side, and the page cannot scroll sideways to reach them.
         self._search = SearchField(self.theme, placeholder="Search activities", parent=bar)
-        self._search.setMinimumWidth(200)
+        self._search.setMinimumWidth(180)
         self._search.query_changed.connect(self._on_search)
-        top.addWidget(self._search, 1)
+        layout.addWidget(self._search)
 
+        selectors = FlowRow(horizontal_spacing=10, vertical_spacing=8, parent=bar)
         self._period = SegmentedControl(PERIOD_CHOICES, current="all", parent=bar)
         self._period.changed.connect(self._on_period)
-        top.addWidget(self._period)
 
         self._sort = SegmentedControl(SORT_CHOICES, current="newest", parent=bar)
         self._sort.changed.connect(self._on_sort)
-        top.addWidget(self._sort)
-        layout.addLayout(top)
+        selectors.add_widgets([self._period, self._sort])
+        layout.addWidget(selectors)
 
-        chips = hbox(spacing=7)
-        chips.addWidget(styled_label("TYPE", "ToolbarLabel", parent=bar))
+        chips = FlowRow(horizontal_spacing=7, vertical_spacing=7, parent=bar)
+        chips.add_widget(styled_label("TYPE", "ToolbarLabel", parent=bar))
         counts = self._services.activity.type_counts()
         for info in ACTIVITY_TYPES:
             count = counts.get(info.key, 0)
@@ -146,16 +150,15 @@ class ActivityPage(BasePage):
                 else f"No {info.label.lower()} activities recorded yet"
             )
             chip.clicked.connect(lambda _checked=False, key=info.key: self._on_type(key))
-            chips.addWidget(chip)
+            chips.add_widget(chip)
             self._chips.append(chip)
-        chips.addStretch(1)
 
         self._clear = QPushButton("Clear filters", bar)
         self._clear.setObjectName("LinkButton")
         self._clear.setCursor(Qt.CursorShape.PointingHandCursor)
         self._clear.clicked.connect(self._on_clear)
-        chips.addWidget(self._clear)
-        layout.addLayout(chips)
+        chips.add_widget(self._clear)
+        layout.addWidget(chips)
         return bar
 
     # -------------------------------------------------------------- rendering

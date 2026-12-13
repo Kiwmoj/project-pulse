@@ -70,15 +70,30 @@ class FlowLayout(QLayout):
         self._arrange(rect, apply=True)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
-        return self.minimumSize()
+        """The width one line would take, which is what the row prefers.
+
+        Reporting the minimum here instead would be read by an enclosing
+        horizontal layout as the width this row wants, and it would be handed
+        one control's worth of space and wrap even where the whole row fits.
+        """
+        width = 0
+        height = 0
+        for index, item in enumerate(self._items):
+            hint = item.sizeHint()
+            width += hint.width() + (self._h_spacing if index else 0)
+            height = max(height, hint.height())
+        return QSize(width, height) + self._margin_size()
 
     def minimumSize(self) -> QSize:  # noqa: N802 - Qt naming
         """One control wide: that is the narrowest the row can usefully be."""
         size = QSize()
         for item in self._items:
             size = size.expandedTo(item.minimumSize())
+        return size + self._margin_size()
+
+    def _margin_size(self) -> QSize:
         margins = self.contentsMargins()
-        return size + QSize(
+        return QSize(
             margins.left() + margins.right(),
             margins.top() + margins.bottom(),
         )

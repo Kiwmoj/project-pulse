@@ -16,6 +16,7 @@ from pulse.data.models import Activity
 from pulse.services.catalog import activity_type
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.chip import CategoryChip
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.icon_button import IconButton
 from pulse.ui.widgets.icon_tile import IconTile
 from pulse.ui.widgets.labels import styled_label
@@ -66,35 +67,37 @@ class ActivityRow(QFrame):
             Qt.AlignmentFlag.AlignTop,
         )
 
+        # The title wraps and the meta and figures flow, so a long title or a
+        # row with distance and pace on it reflows on a narrow window instead
+        # of pushing the page wider than it can scroll.
         text = vbox(spacing=5)
-        text.addWidget(styled_label(activity.title, "FeedTitle", parent=self))
+        text.addWidget(styled_label(activity.title, "FeedTitle", parent=self, wrap=True))
 
-        meta = hbox(spacing=8)
-        meta.addWidget(CategoryChip(info.label, info.color_role, theme, parent=self))
+        meta = FlowRow(horizontal_spacing=8, vertical_spacing=5, parent=self)
+        meta.add_widget(CategoryChip(info.label, info.color_role, theme, parent=self))
         if show_date:
-            meta.addWidget(
+            meta.add_widget(
                 styled_label(format_relative_date(activity.occurred_on), "FeedMeta", parent=self)
             )
-        meta.addWidget(
+        meta.add_widget(
             styled_label(f"{activity.intensity.title()} intensity", "FeedMeta", parent=self)
         )
-        meta.addStretch(1)
-        text.addLayout(meta)
+        text.addWidget(meta)
 
         if activity.notes:
             text.addWidget(styled_label(activity.notes, "FeedNote", parent=self, wrap=True))
         layout.addLayout(text, 1)
 
-        stats = hbox(spacing=18)
-        stats.addWidget(
+        stats = FlowRow(horizontal_spacing=18, vertical_spacing=5, parent=self)
+        stats.add_widget(
             ActivityStat(format_duration(activity.duration_minutes), "Duration", parent=self)
         )
         if activity.distance_km:
-            stats.addWidget(ActivityStat(f"{activity.distance_km:g} km", "Distance", parent=self))
+            stats.add_widget(ActivityStat(f"{activity.distance_km:g} km", "Distance", parent=self))
             pace = activity.pace_minutes_per_km
             if pace is not None:
-                stats.addWidget(ActivityStat(_pace_label(pace), "Pace", parent=self))
-        layout.addLayout(stats)
+                stats.add_widget(ActivityStat(_pace_label(pace), "Pace", parent=self))
+        layout.addWidget(stats, 0, Qt.AlignmentFlag.AlignTop)
 
         if show_actions and activity.id is not None:
             actions = hbox(spacing=2)

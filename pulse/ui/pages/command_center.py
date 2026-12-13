@@ -28,6 +28,7 @@ from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.activity_row import ActivityRow
 from pulse.ui.widgets.card import Card
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.charts import WeeklyActivityChart
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.labels import caption, secondary
@@ -243,11 +244,15 @@ class CommandCenterPage(BasePage):
             card.add_widget(chart)
 
             card.add_widget(divider(parent=self))
-            summary = hbox(spacing=self.theme.metrics.grid_gap)
-            for label, value in _week_facts(week):
-                summary.addLayout(_inline_stat(self, label, value))
-            summary.addStretch(1)
-            card.add_layout(summary)
+            summary = FlowRow(
+                horizontal_spacing=self.theme.metrics.grid_gap,
+                vertical_spacing=10,
+                parent=card,
+            )
+            summary.add_widgets(
+                _inline_stat(card, label, value) for label, value in _week_facts(week)
+            )
+            card.add_widget(summary)
 
         self.add_widget(card)
 
@@ -409,12 +414,17 @@ class CommandCenterPage(BasePage):
 # --------------------------------------------------------------------- helpers
 
 
-def _inline_stat(parent: QWidget, label: str, value: str):
-    """A label-over-value pair used under the weekly chart."""
-    column = vbox(spacing=2)
-    column.addWidget(caption(label, parent=parent))
-    column.addWidget(secondary(value, parent=parent))
-    return column
+def _inline_stat(parent: QWidget, label: str, value: str) -> QWidget:
+    """A label-over-value pair used under the weekly chart.
+
+    A widget rather than a bare layout so the facts can sit in a flow row and
+    wrap on a narrow window instead of running past the right-hand edge.
+    """
+    holder = QWidget(parent)
+    column = vbox(holder, spacing=2)
+    column.addWidget(caption(label, parent=holder))
+    column.addWidget(secondary(value, parent=holder))
+    return holder
 
 
 def _week_facts(week) -> tuple[tuple[str, str], ...]:

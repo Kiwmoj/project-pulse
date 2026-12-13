@@ -33,6 +33,7 @@ from pulse.ui.theme.palette import theme_choices, theme_for_key
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.theme.tokens import DENSITY_CHOICES
 from pulse.ui.widgets.card import Card
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.labels import caption, mono, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import divider, hbox, sync_height_for_width, vbox
 from pulse.ui.widgets.section import PageHeader
@@ -263,7 +264,10 @@ class SettingsPage(BasePage):
 
         card.add_widget(divider(parent=card))
 
-        actions = hbox(spacing=8)
+        # Three full-width buttons need more room than a 1024-pixel window
+        # has once the sidebar is taken out, so they wrap rather than run off
+        # the right-hand edge where nothing can scroll to them.
+        actions = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=card)
         open_folder = QPushButton("Open data folder", card)
         open_folder.setObjectName("GhostButton")
         open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -281,11 +285,8 @@ class SettingsPage(BasePage):
         reset.setToolTip("Restores appearance and behaviour defaults. Your records are kept.")
         reset.clicked.connect(self._reset_preferences)
 
-        actions.addWidget(open_folder)
-        actions.addWidget(compact)
-        actions.addWidget(reset)
-        actions.addStretch(1)
-        card.add_layout(actions)
+        actions.add_widgets([open_folder, compact, reset])
+        card.add_widget(actions)
 
         self._storage_status = caption("", parent=card, wrap=True)
         card.add_widget(self._storage_status)
