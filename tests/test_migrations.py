@@ -33,6 +33,7 @@ EXPECTED_TABLES = {
     "quests",
     "quest_progress",
     "focus_sessions",
+    "assessments",
     "schema_migrations",
 }
 
@@ -466,6 +467,51 @@ def test_a_focus_session_cannot_hold_an_impossible_clock(tmp_path: Path) -> None
                 "INSERT INTO focus_sessions "
                 "(occurred_on, started_at, planned_minutes, status) VALUES (?, ?, ?, ?)",
                 ("2026-03-11", "2026-03-11T16:00:00", 25, "paused-forever"),
+            )
+    finally:
+        db.close()
+
+
+def test_assessments_arrive_without_touching_the_timetable(tmp_path: Path) -> None:
+    db = Database(tmp_path / "exams.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:9])
+        db.execute(
+            "INSERT INTO school_schedule (title, day_of_week, start_time, end_time) "
+            "VALUES (?, ?, ?, ?)",
+            ("Double maths", 0, "09:00", "10:30"),
+        )
+        before = db.query_all("SELECT * FROM school_schedule")
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        assert "assessments" in db.table_names()
+        assert [dict(row) for row in db.query_all("SELECT * FROM school_schedule")] == [
+            dict(row) for row in before
+        ]
+        db.execute(
+            "INSERT INTO assessments (title, due_on) VALUES (?, ?)",
+            ("Physics paper 2", "2026-05-18"),
+        )
+        row = db.query_one("SELECT * FROM assessments")
+        assert row is not None
+        assert row["kind"] == "exam"
+        assert row["is_done"] == 0
+        assert row["revision_target_minutes"] == 0
+    finally:
+        db.close()
+
+
+def test_an_assessment_of_an_unknown_kind_is_refused(tmp_path: Path) -> None:
+    db = Database(tmp_path / "exam-kinds.db")
+    db.connect()
+    try:
+        migrate(db)
+        with pytest.raises(DatabaseError):
+            db.execute(
+                "INSERT INTO assessments (title, due_on, kind) VALUES (?, ?, ?)",
+                ("Physics paper 2", "2026-05-18", "viva"),
             )
     finally:
         db.close()

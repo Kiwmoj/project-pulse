@@ -11,35 +11,56 @@ from __future__ import annotations
 from typing import Final
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
 from pulse.core.datetime_utils import format_duration
 from pulse.core.logging_setup import get_logger
 from pulse.data.models import FocusSession
+from pulse.services.exam_service import (
+    EASY_DAY_MINUTES,
+    ExamOverview,
+    WORKLOAD_DAYS,
+    WorkloadDay,
+)
 from pulse.services.registry import Services
 from pulse.services.study_service import (
     BREAK_AFTER_MINUTES,
     HISTORY_DAYS,
     StudyOverview,
 )
+from pulse.ui.dialogs.confirm import confirm
+from pulse.ui.dialogs.exam_dialog import ExamDialog
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.card import Card
 from pulse.ui.widgets.empty_state import EmptyState
+from pulse.ui.widgets.exam_tile import ExamTile
 from pulse.ui.widgets.focus_timer import FocusTimer
 from pulse.ui.widgets.labels import badge, caption, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import clear_layout, hbox, vbox
 from pulse.ui.widgets.list_row import InfoRow
 from pulse.ui.widgets.responsive_grid import build_responsive_grid
-from pulse.ui.widgets.section import PageHeader
+from pulse.ui.widgets.section import PageHeader, SectionHeader
+from pulse.ui.widgets.segmented import SegmentedControl
 from pulse.ui.widgets.spark_bars import SparkBars
 from pulse.ui.widgets.stat_tile import StatTile
 
 logger = get_logger(__name__)
 
+#: The sections this page holds. Focus is the one it opens on.
+FOCUS_SECTION: Final[str] = "focus"
+EXAMS_SECTION: Final[str] = "exams"
+SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
+    ("Focus", FOCUS_SECTION),
+    ("Exams", EXAMS_SECTION),
+)
+SECTIONS: Final[frozenset[str]] = frozenset({FOCUS_SECTION, EXAMS_SECTION})
+
 #: How wide a figure tile wants to be before the grid adds a column.
 _TILE_WIDTH: Final[int] = 200
+#: An exam card carries buttons, so it asks for more room.
+_EXAM_WIDTH: Final[int] = 340
 
 
 class StudyPage(BasePage):
@@ -59,7 +80,9 @@ class StudyPage(BasePage):
         super().__init__(spec, theme, parent=parent)
         self._services = services
         self._overview: StudyOverview | None = None
+        self._exams: ExamOverview | None = None
         self._session: FocusSession | None = None
+        self._section: str = FOCUS_SECTION
 
         # A session left running by a previous run of Pulse is closed here,
         # keeping the seconds it had reached.
@@ -78,7 +101,9 @@ class StudyPage(BasePage):
     def reload(self) -> None:
         """Redraw everything except the clock, which keeps its own time."""
         self._overview = self._services.study.overview()
+        self._exams = self._services.exams.overview()
         self._render(self._overview)
+        self._render_exams(self._exams)
 
     # -------------------------------------------------------------- scaffold
 
@@ -92,6 +117,13 @@ class StudyPage(BasePage):
             )
         )
 
+        sections = SegmentedControl(SECTION_CHOICES, current=self._section, parent=self)
+        sections.changed.connect(self._on_section)
+        chooser = hbox(spacing=10)
+        chooser.addWidget(sections)
+        chooser.addStretch(1)
+        self.add_layout(chooser)
+
         self._timer = FocusTimer(self._theme, parent=self)
         self._timer.started.connect(self._on_started)
         self._timer.progressed.connect(self._on_progress)
@@ -102,11 +134,31 @@ class StudyPage(BasePage):
         self._host = QFrame(self)
         vbox(self._host, margins=0, spacing=self._theme.metrics.section_gap)
         self.add_widget(self._host)
+
+        self._exam_host = QFrame(self)
+        vbox(self._exam_host, margins=0, spacing=self._theme.metrics.section_gap)
+        self.add_widget(self._exam_host)
+        self._exam_host.setVisible(False)
         self.add_stretch()
 
     @property
     def _box(self):
         return self._host.layout()
+
+    @property
+    def _exam_box(self):
+        return self._exam_host.layout()
+
+    def _on_section(self, key: str) -> None:
+        if key not in SECTIONS:  # pragma: no cover - the control offers no others
+            return
+        self._section = key
+        focus = key == FOCUS_SECTION
+        # The clock stays on screen only in its own section, but it keeps
+        # running either way: hiding it does not stop it.
+        self._timer.setVisible(focus)
+        self._host.setVisible(focus)
+        self._exam_host.setVisible(not focus)
 
     # ---------------------------------------------------------- the clock
 
@@ -141,6 +193,213 @@ class StudyPage(BasePage):
         self._session = None
         self.reload()
         self.data_changed.emit()
+
+    # ---------------------------------------------------------------- exams
+
+    def _render_exams(self, overview: ExamOverview) -> None:
+        clear_layout(self._exam_box)
+        self._exam_box.addWidget(self._exam_summary(overview))
+
+        if overview.is_empty:
+            self._exam_box.addWidget(
+                EmptyState(
+                    "Nothing written down yet",
+                    "Add an exam, a test or a deadline and Pulse counts the days "
+                    "to it and the revision you record for that subject. It adds "
+                    "one entry of its own - your timetable is not touched.",
+                    theme=self._theme,
+                    icon_name="clipboard-check",
+                    action_text="Add an exam or deadline",
+                    on_action=self._new_exam,
+                    parent=self._exam_host,
+                )
+            )
+            return
+
+        if overview.upcoming:
+            self._exam_box.addWidget(
+                SectionHeader(
+                    "Coming up",
+                    hint="Nearest first",
+                    parent=self._exam_host,
+                )
+            )
+            self._exam_box.addWidget(self._exam_grid(overview.upcoming))
+
+        busy = overview.busy_days
+        if busy:
+            self._exam_box.addWidget(
+                SectionHeader(
+                    "The heavy days",
+                    hint=f"Next {WORKLOAD_DAYS} days, from what you wrote down",
+                    parent=self._exam_host,
+                )
+            )
+            self._exam_box.addWidget(self._busy_days(busy))
+
+        if overview.past:
+            self._exam_box.addWidget(SectionHeader("Behind you", parent=self._exam_host))
+            self._exam_box.addWidget(self._past_exams(overview.past))
+
+    def _exam_summary(self, overview: ExamOverview) -> Card:
+        card = Card(
+            "Exams and deadlines",
+            overview.summary,
+            theme=self._theme,
+            icon_name="clipboard-check",
+            parent=self._exam_host,
+        )
+        add = QPushButton("Add an exam", card)
+        add.setObjectName("PrimaryButton")
+        add.clicked.connect(self._new_exam)
+        card.set_action(add)
+        if overview.upcoming and overview.planned_minutes:
+            card.add_widget(
+                secondary(
+                    f"{format_duration(overview.recorded_minutes)} recorded against "
+                    f"{format_duration(overview.planned_minutes)} of revision you have "
+                    "set yourself.",
+                    parent=card,
+                    wrap=True,
+                )
+            )
+        card.add_widget(
+            caption(
+                "Pulse never moves, shortens or deletes anything in your "
+                "timetable. It only says what is coming.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        return card
+
+    def _exam_grid(self, cards) -> QWidget:
+        tiles = []
+        for card in cards:
+            tile = ExamTile(card, self._theme, parent=self._exam_host)
+            tile.edit_requested.connect(self._edit_exam)
+            tile.done_requested.connect(self._mark_done)
+            tile.remove_requested.connect(self._remove_exam)
+            tile.study_requested.connect(self._study_for)
+            tiles.append(tile)
+        return build_responsive_grid(
+            tiles, columns=2, min_item_width=_EXAM_WIDTH, gap=16, parent=self._exam_host
+        )
+
+    def _busy_days(self, days: tuple[WorkloadDay, ...]) -> Card:
+        card = Card(
+            "Days worth knowing about",
+            f"{len(days)} of the next {WORKLOAD_DAYS}",
+            theme=self._theme,
+            icon_name="calendar-days",
+            parent=self._exam_host,
+        )
+        for day in days:
+            card.add_widget(
+                InfoRow(
+                    day.weekday_label,
+                    meta=day.reason,
+                    trailing=format_duration(day.total_minutes) if day.total_minutes else None,
+                    theme=self._theme,
+                    icon_name="alert" if day.sittings else "clock",
+                    parent=card,
+                )
+            )
+            suggestion = day.suggestion
+            if suggestion:
+                card.add_widget(caption(suggestion, parent=card, wrap=True))
+        card.add_widget(
+            caption(
+                f"A {EASY_DAY_MINUTES} minute walk, or nothing at all, is the "
+                "whole of the advice. Pulse does not reorganise your week.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        return card
+
+    def _past_exams(self, cards) -> Card:
+        card = Card(
+            "Behind you",
+            f"The last {len(cards)}",
+            theme=self._theme,
+            icon_name="check-circle",
+            parent=self._exam_host,
+        )
+        for entry in cards:
+            card.add_widget(
+                InfoRow(
+                    entry.title,
+                    meta=f"{entry.kind_label} - {entry.when}",
+                    trailing_badge="Done" if entry.is_done else entry.countdown,
+                    theme=self._theme,
+                    icon_name="check",
+                    parent=card,
+                )
+            )
+        return card
+
+    # -------------------------------------------------------- exam actions
+
+    def _new_exam(self) -> None:
+        dialog = ExamDialog(
+            self._theme,
+            subjects=self._services.exams.subjects(),
+            parent=self.window(),
+        )
+        if not dialog.exec():
+            return
+        self._services.exams.add(dialog.result_assessment())
+        dialog.deleteLater()
+        self.reload()
+        self.data_changed.emit()
+
+    def _edit_exam(self, assessment_id: int) -> None:
+        assessment = self._services.exams.get(assessment_id)
+        if assessment is None:  # pragma: no cover - the tile came from a row
+            return
+        dialog = ExamDialog(
+            self._theme,
+            assessment=assessment,
+            subjects=self._services.exams.subjects(),
+            parent=self.window(),
+        )
+        if not dialog.exec():
+            return
+        self._services.exams.update(dialog.result_assessment())
+        dialog.deleteLater()
+        self.reload()
+        self.data_changed.emit()
+
+    def _mark_done(self, assessment_id: int) -> None:
+        """Sat, or handed in. It stays on record either way."""
+        self._services.exams.set_done(assessment_id, True)
+        self.reload()
+        self.data_changed.emit()
+
+    def _remove_exam(self, assessment_id: int) -> None:
+        assessment = self._services.exams.get(assessment_id)
+        if assessment is None:  # pragma: no cover - the tile came from a row
+            return
+        if not confirm(
+            self._theme,
+            title="Remove this?",
+            question=(
+                f'"{assessment.title}" will be removed, along with the countdown '
+                "and the revision target you set for it. This cannot be undone."
+            ),
+            confirm_text="Remove",
+            parent=self.window(),
+        ):
+            return
+        self._services.exams.delete(assessment_id)
+        self.reload()
+        self.data_changed.emit()
+
+    def _study_for(self, subject: str) -> None:
+        """Put the subject in the clock and show it. Nothing starts by itself."""
+        self._timer.set_subject(subject)
+        self._on_section(FOCUS_SECTION)
 
     def shut_down(self) -> None:
         """Close an open session when the window is closing.

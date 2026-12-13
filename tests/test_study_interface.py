@@ -7,23 +7,25 @@ in the database - which is the only thing that outlives the window.
 
 from __future__ import annotations
 
-from datetime import time
+from datetime import time, timedelta
 from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.core.datetime_utils import today as today_date
 from pulse.data.context import DataContext
-from pulse.data.models import SchoolScheduleEntry
+from pulse.data.models import Assessment, SchoolScheduleEntry
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.services.study_service import BREAK_AFTER_MINUTES, FINISHED, INTERRUPTED, STOPPED
 from pulse.ui.main_window import MainWindow
-from pulse.ui.pages.study_page import StudyPage
+from pulse.ui.dialogs.exam_dialog import ExamDialog
+from pulse.ui.pages.study_page import EXAMS_SECTION, FOCUS_SECTION, StudyPage
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.empty_state import EmptyState
+from pulse.ui.widgets.exam_tile import ExamTile
 from pulse.ui.widgets.focus_timer import BREAK, FOCUS, IDLE, PERSIST_EVERY, FocusTimer
 
 
@@ -359,3 +361,178 @@ def test_history_says_plainly_when_a_session_was_cut_short(
 
     assert "12 min of 50 min planned" in _text_of(page)
     assert "stopped early" in _text_of(page)
+
+
+# ----------------------------------------------------------------- exams
+
+
+def _exams(window: MainWindow) -> StudyPage:
+    page = _page(window)
+    page._on_section(EXAMS_SECTION)  # noqa: SLF001
+    return page
+
+
+def _exam_tiles(page: StudyPage) -> list[ExamTile]:
+    return [tile for tile in page.findChildren(ExamTile) if tile.isVisibleTo(page)]
+
+
+def _button(widget, text: str):
+    return next(
+        button
+        for button in widget.findChildren(QPushButton)
+        if button.text() == text and button.isVisibleTo(widget)
+    )
+
+
+def _add(context: DataContext, **fields) -> Assessment:
+    defaults = {
+        "title": "Physics paper 2",
+        "subject": "Physics",
+        "kind": "exam",
+        "due_on": today_date() + timedelta(days=7),
+    }
+    defaults.update(fields)
+    return context.assessments.add(Assessment(**defaults))
+
+
+def test_the_exams_section_starts_empty_and_says_what_it_would_do(
+    window: MainWindow,
+) -> None:
+    page = _exams(window)
+
+    words = _text_of(page)
+    assert "Nothing written down yet" in words
+    assert "your timetable is not touched" in words
+
+
+def test_an_exam_shows_its_countdown_and_its_revision(
+    window: MainWindow, context: DataContext
+) -> None:
+    _add(context, due_on=today_date() + timedelta(days=1), revision_target_minutes=120)
+    service = Services.build(context).study
+    session = service.start(planned_minutes=60, subject="Physics", day=today_date())
+    service.finish(session.id or 0, focus_seconds=3600)
+
+    page = _exams(window)
+
+    tile = _exam_tiles(page)[0]
+    assert tile.card.countdown == "Tomorrow"
+    assert "1 h of 2 h planned" in _text_of(tile)
+    assert tile.meter is not None and tile.meter.fraction == 0.5
+
+
+def test_adding_an_exam_writes_one_row_and_leaves_the_timetable_alone(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    context.schedule.add(
+        SchoolScheduleEntry(
+            title="Double maths",
+            day_of_week=0,
+            start_time=time(9, 0),
+            end_time=time(10, 30),
+        )
+    )
+    before = [entry.model_dump() for entry in context.schedule.list_all()]
+
+    def fill(dialog: ExamDialog) -> int:
+        dialog._title.setText("Chemistry mock")  # noqa: SLF001
+        dialog._subject.setCurrentText("Chemistry")  # noqa: SLF001
+        dialog._target.setValue(180)  # noqa: SLF001
+        return 1
+
+    monkeypatch.setattr(ExamDialog, "exec", fill)
+    page = _exams(window)
+
+    _button(page, "Add an exam").click()
+
+    stored = context.assessments.list_all()
+    assert [item.title for item in stored] == ["Chemistry mock"]
+    assert stored[0].revision_target_minutes == 180
+    assert [entry.model_dump() for entry in context.schedule.list_all()] == before
+
+
+def test_a_cancelled_form_writes_nothing(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    monkeypatch.setattr(ExamDialog, "exec", lambda self: 0)
+    page = _exams(window)
+
+    _button(page, "Add an exam").click()
+
+    assert context.assessments.count() == 0
+
+
+def test_marking_one_done_moves_it_behind_you(
+    window: MainWindow, context: DataContext
+) -> None:
+    assessment = _add(context, due_on=today_date() + timedelta(days=2))
+    page = _exams(window)
+
+    _button(_exam_tiles(page)[0], "Mark done").click()
+
+    stored = context.assessments.get(assessment.id or 0)
+    assert stored is not None and stored.is_done
+    assert "Behind you" in _text_of(page)
+
+
+def test_removing_an_exam_asks_first(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    assessment = _add(context)
+    asked: list[str] = []
+
+    def refuse(_theme, *, title: str, question: str, confirm_text: str = "", parent=None):
+        asked.append(question)
+        return False
+
+    monkeypatch.setattr("pulse.ui.pages.study_page.confirm", refuse)
+    page = _exams(window)
+
+    _button(_exam_tiles(page)[0], "Remove").click()
+
+    assert asked and "cannot be undone" in asked[0]
+    assert context.assessments.get(assessment.id or 0) is not None
+
+
+def test_studying_for_an_exam_fills_the_clock_in_without_starting_it(
+    window: MainWindow, context: DataContext
+) -> None:
+    """Nothing starts by itself - the student still presses the button."""
+    _add(context, subject="Physics")
+    page = _exams(window)
+
+    _button(_exam_tiles(page)[0], "Study for this").click()
+
+    assert page._timer.subject == "Physics"  # noqa: SLF001
+    assert page._timer.phase == IDLE  # noqa: SLF001
+    assert page._section == FOCUS_SECTION  # noqa: SLF001
+
+
+def test_a_heavy_day_is_explained_in_the_numbers_it_was_judged_on(
+    window: MainWindow, context: DataContext
+) -> None:
+    day = today_date() + timedelta(days=3)
+    _add(context, title="Physics paper 2", due_on=day, start_time=time(9, 0),
+         end_time=time(10, 45))
+
+    page = _exams(window)
+
+    words = _text_of(page)
+    assert "The heavy days" in words.replace("THE HEAVY DAYS", "The heavy days")
+    assert "exam: Physics paper 2" in words
+    assert "resting instead is a perfectly good answer" in words
+    assert "does not reorganise your week" in words
+
+
+def test_the_clock_keeps_running_while_the_exams_section_is_open(
+    window: MainWindow, context: DataContext
+) -> None:
+    page = _page(window)
+    page._timer.start_session()  # noqa: SLF001
+    _run(page._timer, 60)  # noqa: SLF001
+
+    page._on_section(EXAMS_SECTION)  # noqa: SLF001
+    _run(page._timer, 60)  # noqa: SLF001
+
+    assert page._timer.focus_seconds == 120  # noqa: SLF001
+    assert context.focus.list_running()[0].focus_seconds == 120

@@ -388,6 +388,33 @@ _ADD_FOCUS_SESSIONS: tuple[str, ...] = (
     "ON focus_sessions (status)",
 )
 
+_ADD_ASSESSMENTS: tuple[str, ...] = (
+    # The timetable holds what happens every week; this holds what happens
+    # once - an examination, a test, a piece of coursework due in. A row here
+    # never touches the timetable, and the timetable never writes here.
+    """
+    CREATE TABLE IF NOT EXISTS assessments (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        title         TEXT    NOT NULL,
+        subject       TEXT,
+        kind          TEXT    NOT NULL DEFAULT 'exam',
+        due_on        TEXT    NOT NULL,
+        start_time    TEXT,
+        end_time      TEXT,
+        location      TEXT,
+        notes         TEXT,
+        revision_target_minutes INTEGER NOT NULL DEFAULT 0,
+        is_done       INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (length(trim(title)) > 0),
+        CHECK (revision_target_minutes >= 0),
+        CHECK (kind IN ('exam', 'test', 'coursework', 'homework')),
+        CHECK (is_done IN (0, 1))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_assessments_due ON assessments (due_on)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -429,6 +456,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=9,
         name="focus_sessions",
         statements=_ADD_FOCUS_SESSIONS,
+    ),
+    Migration(
+        version=10,
+        name="assessments",
+        statements=_ADD_ASSESSMENTS,
     ),
 )
 

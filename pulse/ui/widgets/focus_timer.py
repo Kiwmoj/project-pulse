@@ -240,6 +240,12 @@ class FocusTimer(QFrame):
         self.phase_changed.emit(self._phase)
         self._sync()
 
+    def set_subject(self, subject: str) -> None:
+        """Put a subject in the box, unless a session is already running."""
+        if self.is_active:
+            return
+        self._subject.setText(subject)
+
     def pause(self) -> None:
         """Stop counting. Paused time is not focus and is not counted as any."""
         if not self.running:

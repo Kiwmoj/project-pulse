@@ -525,3 +525,63 @@ class FocusSession(PulseModel):
     @property
     def reached_the_plan(self) -> bool:
         return self.focus_seconds >= self.planned_minutes * 60
+
+
+AssessmentKind = Literal["exam", "test", "coursework", "homework"]
+
+
+class Assessment(PulseModel):
+    """Something that falls due on one particular day.
+
+    The timetable describes a normal week; this describes the days that are
+    not normal - an examination, a test, a piece of coursework handed in.
+    ``revision_target_minutes`` is the student's own plan for how much time to
+    put in, not a figure Pulse works out: zero means they have not said.
+    """
+
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=80)
+    subject: str | None = Field(default=None, max_length=60)
+    kind: AssessmentKind = "exam"
+    due_on: date
+    start_time: time | None = None
+    end_time: time | None = None
+    location: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+    revision_target_minutes: int = Field(default=0, ge=0, le=100000)
+    is_done: bool = False
+    created_at: str | None = None
+
+    @field_validator("start_time", "end_time", mode="before")
+    @classmethod
+    def _coerce_time(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return parse_hhmm(value) if value else None
+        return value
+
+    @model_validator(mode="after")
+    def _check_order(self) -> Self:
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValueError("end_time must be later than start_time")
+        return self
+
+    @property
+    def minutes(self) -> int:
+        """How long it is timetabled for, when a time was given."""
+        if not self.start_time or not self.end_time:
+            return 0
+        start = self.start_time.hour * 60 + self.start_time.minute
+        end = self.end_time.hour * 60 + self.end_time.minute
+        return end - start
+
+    @property
+    def time_range(self) -> str | None:
+        if not self.start_time:
+            return None
+        if not self.end_time:
+            return format_time(self.start_time)
+        return f"{format_time(self.start_time)} - {format_time(self.end_time)}"
+
+    @property
+    def has_target(self) -> bool:
+        return self.revision_target_minutes > 0

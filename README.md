@@ -5,7 +5,7 @@
 This build carries the application shell and design system, the local
 database, and five working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, **Study**, a focus timer and what it recorded, and **Achievements**, the
+library, **Study**, a focus timer, exams and the days they fall on, and **Achievements**, the
 experience, levels, achievement collection and personal quests. Analytics and
 Journal are scheduled for later phases and are represented here by honest empty
 states rather than placeholder controls.
@@ -207,6 +207,28 @@ minutes in a day the page suggests a ten-minute walk — once, as a suggestion �
 and never over the top of something in your timetable: if an exam or a lesson
 is running, it says so and waits.
 
+#### Exams and deadlines
+The timetable describes a normal week; this describes the days that are not
+normal. An exam written down here **adds one row of its own** — it never
+edits, moves or deletes anything already in the timetable, and nothing is
+rearranged around it.
+
+Each one carries a countdown in words ("Tomorrow", "In 3 days", "In 1 week"),
+and the revision behind it: focus sessions recorded under that subject,
+counted from the day it was entered or four weeks back, whichever is earlier,
+so study done before you wrote the exam down still counts and an entry made
+months ago is not credited with a whole term. **The only target is the one you
+set.** With no target, the time is reported and no target is invented to
+compare it against; with one, the page divides what is left by the days
+remaining and says, in those words, that it is your target and you can change
+it.
+
+A day is heavy because of what is written down for it — the timetabled minutes
+and the assessments due — and the page says which numbers it judged on
+("6 h timetabled across 4 entries; exam: Physics paper 2"). There is no stress
+score and no readiness index. The suggestion for such a day is a twenty-minute
+walk, with resting instead named as a perfectly good answer.
+
 ### Achievements
 Experience points, the level they add up to, and the day each level arrived.
 
@@ -394,6 +416,7 @@ pulse/
 │   ├── achievement_service.py  the achievement catalogue and its unlocking
 │   ├── quest_service.py        personal quests: suggesting, counting, finishing
 │   ├── study_service.py        focus sessions, the daily summary and the one nudge
+│   ├── exam_service.py         exams, deadlines, revision and the heavy days
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -414,8 +437,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 23,700 lines of Python across 128 modules, plus 8,200 lines of
-tests in 24 test modules.
+Roughly 25,000 lines of Python across 132 modules, plus 8,800 lines of
+tests in 25 test modules.
 
 ---
 
@@ -425,7 +448,7 @@ tests in 24 test modules.
 python -m pytest
 ```
 
-649 tests, all passing, covering:
+690 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -450,7 +473,8 @@ python -m pytest
 | Achievement rules, unlocking once, dating from the records, shelves and filters, persistence | `test_achievement_service.py` |
 | Quests: suggesting without repeating, windows, every metric, finishing once, running out, persistence | `test_quest_service.py` |
 | Study: the clock written as it runs, interrupted sessions, paused time, the daily summary, no XP for studying | `test_study_service.py` |
-| Study page: starting, pausing, the break, ending early, closing the window mid-session | `test_study_interface.py` |
+| Study page: starting, pausing, the break, ending early, closing the window mid-session, the exams section | `test_study_interface.py` |
+| Exams: countdowns, revision windows, targets the student set, heavy days, the timetable left untouched | `test_exam_service.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.

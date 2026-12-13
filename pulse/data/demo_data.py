@@ -14,6 +14,7 @@ from pulse.core.datetime_utils import today
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.models import (
+    Assessment,
     FocusSession,
     Activity,
     Exercise,
@@ -261,6 +262,69 @@ def _seed_focus_sessions(data: DataContext, day: date) -> int:
     return written
 
 
+#: Exams and deadlines ahead: (days from today, title, subject, kind, start,
+#: end, location, revision target in minutes, notes).
+_ASSESSMENTS: tuple[
+    tuple[int, str, str | None, str, time | None, time | None, str | None, int, str | None],
+    ...,
+] = (
+    (2, "French speaking", "French", "test", time(11, 0), time(11, 30), "Room 14", 90, None),
+    (
+        4,
+        "History essay",
+        "History",
+        "coursework",
+        None,
+        None,
+        None,
+        180,
+        "Two sides on the causes of the 1905 revolution.",
+    ),
+    (
+        9,
+        "Physics paper 2",
+        "Physics",
+        "exam",
+        time(9, 0),
+        time(10, 45),
+        "Sports hall",
+        300,
+        "Fields, forces and circuits. Calculator allowed.",
+    ),
+    (11, "Maths paper 1", "Maths", "exam", time(9, 0), time(10, 30), "Sports hall", 300, None),
+)
+
+
+def _seed_assessments(data: DataContext, day: date) -> int:
+    if data.assessments.count():
+        return 0
+    for (
+        offset,
+        title,
+        subject,
+        kind,
+        start,
+        end,
+        location,
+        target,
+        notes,
+    ) in _ASSESSMENTS:
+        data.assessments.add(
+            Assessment(
+                title=title,
+                subject=subject,
+                kind=kind,
+                due_on=day + timedelta(days=offset),
+                start_time=start,
+                end_time=end,
+                location=location,
+                revision_target_minutes=target,
+                notes=notes,
+            )
+        )
+    return data.assessments.count()
+
+
 def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[str, int]:
     """Write a fortnight of plausible records. Returns a per-table count.
 
@@ -377,6 +441,9 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
 
     _seed_focus_sessions(data, day)
     summary["focus_sessions"] = data.focus.count()
+
+    _seed_assessments(data, day)
+    summary["assessments"] = data.assessments.count()
 
     logger.info("Demo data seeded: %s", summary)
     return summary

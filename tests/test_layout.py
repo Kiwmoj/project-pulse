@@ -21,6 +21,7 @@ from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
 from pulse.ui.pages.achievements_page import COLLECTION, QUESTS
+from pulse.ui.pages.study_page import EXAMS_SECTION
 from pulse.ui.widgets.achievement_tile import AchievementTile
 from pulse.ui.widgets.quest_tile import QuestTile
 from pulse.ui.theme.palette import THEMES
@@ -205,6 +206,21 @@ def test_no_label_collapses_to_nothing(shown_window, qt_app, page_key, width) ->
         if label.isVisible() and label.text() and label.height() == 0
     ]
     assert collapsed == []
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_exams_section_fits_the_window(populated_window, qt_app, width) -> None:
+    """Exam cards carry four buttons and a countdown badge."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("study")
+    _settle(qt_app)
+
+    page = populated_window._pages["study"]  # noqa: SLF001
+    page._on_section(EXAMS_SECTION)  # noqa: SLF001
+    _settle(qt_app)
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
 
 
 @pytest.mark.parametrize("width", TEST_WIDTHS)
