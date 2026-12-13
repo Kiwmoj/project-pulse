@@ -24,6 +24,7 @@ from pulse.services.quest_service import (
     QuestCard,
     QuestService,
 )
+from pulse.services.journal_service import EntryCard, JournalOverview, JournalService
 from pulse.services.recommendation_service import RecommendationService, Suggestion
 from pulse.services.recovery_service import (
     DayCheckIn,
@@ -77,6 +78,9 @@ __all__ = [
     "QuestCard",
     "QuestService",
     "DayCheckIn",
+    "EntryCard",
+    "JournalOverview",
+    "JournalService",
     "RecommendationService",
     "RecoveryOverview",
     "RecoveryService",

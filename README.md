@@ -3,13 +3,13 @@
 **Fitness, movement and productivity for students — on the Windows desktop.**
 
 This build carries the application shell and design system, the local
-database, and seven working modules: the **Command Center** dashboard, the
+database, and eight working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
 library, **Study**, a focus timer alongside exams and the days they fall on,
-**Recovery**, the daily check-in, and **Achievements**, the experience,
-levels, achievement collection and personal quests. Analytics and Journal are
-scheduled for later phases and are represented here by honest empty states
-rather than placeholder controls.
+**Recovery**, the daily check-in, **Achievements**, the experience, levels,
+achievement collection and personal quests, and **Journal**, the written
+record. Analytics is scheduled for the next slice and is represented here by
+an honest empty state rather than placeholder controls.
 
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
@@ -289,6 +289,34 @@ No suggestion is ever placed over a lesson or an examination: a window that
 would overlap one is dropped rather than moved, because moving it would mean
 guessing at a day only the student can see.
 
+### Journal
+The one place in Pulse where the records are prose rather than numbers, and
+the rules follow from that: **nothing is ever written on the student's
+behalf.** No generated entry, no automatic summary posing as a reflection, no
+mood inferred from the day's training.
+
+Entries carry an optional title, an optional mood in words (Rough → Brilliant),
+custom tags, and an optional link to something recorded that day — "after a
+run" — so a reflection can point at the session it is about. Deleting that
+activity clears the link and **keeps the writing**: the reflection was the
+point, and dropping it to tidy a row would be the application deciding what
+the student meant.
+
+Tags live in their own table rather than in a comma-separated column, so
+filtering by `hill` cannot pull back `hills`. They are tidied before storage
+(`#Hills `, `hills`, `LONG RUN` → `hills`, `long run`) so one tag does not
+quietly become three. Deleting an entry takes its tags with it rather than
+leaving a filter that finds nothing.
+
+Editing keeps the original date and marks the entry as edited; it never
+silently rewrites history. A milestone is simply an entry marked as one —
+there is no separate milestone table, because a milestone nobody wrote
+anything about would be a date with no meaning attached.
+
+Search covers titles, bodies and tags; the period control, the tag chips and
+the milestone filter stack, and "nothing written yet" and "nothing matches
+those filters" are different states that say different things.
+
 ### Achievements
 Experience points, the level they add up to, and the day each level arrived.
 
@@ -478,6 +506,7 @@ pulse/
 │   ├── study_service.py        focus sessions, the daily summary and the one nudge
 │   ├── exam_service.py         exams, deadlines, revision and the heavy days
 │   ├── recovery_service.py     the daily check-in, read back without a score
+│   ├── journal_service.py      entries, tags, milestones and finding them again
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -509,7 +538,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-756 tests, all passing, covering:
+795 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -538,6 +567,8 @@ python -m pytest
 | Exams: countdowns, revision windows, targets the student set, heavy days, the timetable left untouched | `test_exam_service.py` |
 | Check-ins: storing, correcting, clearing an answer, no combined score, no instruction to push through | `test_recovery_service.py` |
 | The week engine: each rule, the exclusive rest day, the quiet volume rules, nothing over a lesson or an exam | `test_week_engine.py` |
+| Journal: tag tidying, tag-exact filtering, edits that keep the date, deletes that take the tags | `test_journal_service.py` |
+| Journal page: writing, editing, milestones, the delete confirmation, every filter | `test_journal_interface.py` |
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 

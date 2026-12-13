@@ -67,7 +67,11 @@ class Card(QFrame):
             )
 
         text_column = vbox(spacing=1)
-        text_column.addWidget(styled_label(title, "CardTitle", parent=self))
+        # The title wraps. Most are two or three words and never reach the
+        # end of the line, but a card can be titled from something the
+        # student wrote - a journal heading, a plan name - and one long
+        # title must not set a minimum width for the whole page.
+        text_column.addWidget(styled_label(title, "CardTitle", parent=self, wrap=True))
         if subtitle:
             text_column.addWidget(caption(subtitle, parent=self, wrap=True))
         header.addLayout(text_column, 1)

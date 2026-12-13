@@ -35,6 +35,7 @@ EXPECTED_TABLES = {
     "focus_sessions",
     "assessments",
     "checkins",
+    "journal_tags",
     "schema_migrations",
 }
 
@@ -570,5 +571,48 @@ def test_check_ins_arrive_without_touching_what_was_already_stored(
         assert [
             dict(row) for row in db.query_all("SELECT * FROM assessments")
         ] == before
+    finally:
+        db.close()
+
+
+def test_tags_and_milestones_reach_journals_that_already_exist(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "journal-upgrade.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:11])
+        db.execute(
+            "INSERT INTO journal_entries (entry_date, title, body, mood) "
+            "VALUES (?, ?, ?, ?)",
+            ("2026-03-11", "Back on track", "Short run before school.", 4),
+        )
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        row = db.query_one("SELECT * FROM journal_entries")
+        assert row is not None
+        assert row["body"] == "Short run before school."
+        assert row["is_milestone"] == 0
+        assert row["activity_id"] is None
+        assert "journal_tags" in db.table_names()
+    finally:
+        db.close()
+
+
+def test_a_tag_cannot_be_put_on_the_same_entry_twice(tmp_path: Path) -> None:
+    db = Database(tmp_path / "journal-tags.db")
+    db.connect()
+    try:
+        migrate(db)
+        db.execute(
+            "INSERT INTO journal_entries (entry_date, body) VALUES (?, ?)",
+            ("2026-03-11", "Short run."),
+        )
+        db.execute("INSERT INTO journal_tags (entry_id, tag) VALUES (?, ?)", (1, "run"))
+        with pytest.raises(DatabaseError, match="UNIQUE constraint failed"):
+            db.execute(
+                "INSERT INTO journal_tags (entry_id, tag) VALUES (?, ?)", (1, "run")
+            )
     finally:
         db.close()

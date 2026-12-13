@@ -9,9 +9,10 @@ generation) arrives with the modules that own it in later phases.
 
 from __future__ import annotations
 
+import re
 from datetime import date, time
 from sqlite3 import Row
-from typing import Any, Literal, Mapping, Self
+from typing import Any, Iterable, Literal, Mapping, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -306,15 +307,88 @@ class Achievement(PulseModel):
         return bool(self.unlocked_at)
 
 
+#: What a tag may contain once it has been tidied up.
+TAG_PATTERN = re.compile(r"[^a-z0-9 +#-]")
+#: The most tags one entry can carry.
+MAX_TAGS = 8
+#: The longest a single tag may be.
+MAX_TAG_LENGTH = 24
+
+
+def clean_tag(raw: str) -> str:
+    """One tag, lower-cased and stripped of anything that is not a word.
+
+    Tags are matched exactly, so "Hills", "hills " and "#hills" have to end
+    up as the same string or filtering quietly splits one tag into three.
+    """
+    tag = TAG_PATTERN.sub("", raw.strip().lower().lstrip("#"))
+    return " ".join(tag.split())[:MAX_TAG_LENGTH]
+
+
+def clean_tags(raw: Iterable[str]) -> tuple[str, ...]:
+    """Tidy, de-duplicate and sort tags, keeping at most :data:`MAX_TAGS`."""
+    seen: list[str] = []
+    for item in raw:
+        tag = clean_tag(item)
+        if tag and tag not in seen:
+            seen.append(tag)
+    return tuple(sorted(seen)[:MAX_TAGS])
+
+
 class JournalEntry(PulseModel):
-    """A reflection entry. ``mood`` is an optional 1-5 self-rating."""
+    """A reflection entry. ``mood`` is an optional 1-5 self-rating.
+
+    ``tags`` is not a column: the tags live in their own table and the
+    repository fills this in. ``is_milestone`` marks an entry the student
+    called a milestone, which is the only kind of milestone Pulse has - one
+    somebody wrote something about.
+    """
 
     id: int | None = None
     entry_date: date
     title: str | None = Field(default=None, max_length=80)
     body: str = Field(min_length=1, max_length=4000)
     mood: int | None = Field(default=None, ge=1, le=5)
+    is_milestone: bool = False
+    #: The recorded activity this entry reflects on, if any.
+    activity_id: int | None = None
+    tags: tuple[str, ...] = ()
     created_at: str | None = None
+    updated_at: str | None = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _tidy_tags(cls, value: object) -> object:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            return clean_tags(value.split(","))
+        if isinstance(value, Iterable):
+            return clean_tags(str(item) for item in value)
+        return value
+
+    @property
+    def heading(self) -> str:
+        """The title, or the first line of the body when there is none."""
+        if self.title:
+            return self.title
+        first = self.body.strip().splitlines()[0]
+        return first if len(first) <= 60 else first[:57].rstrip() + "..."
+
+    @property
+    def was_edited(self) -> bool:
+        return bool(self.updated_at)
+
+    def matches(self, needle: str) -> bool:
+        """True when the text or a tag contains ``needle``."""
+        text = needle.strip().lower()
+        if not text:
+            return True
+        return (
+            text in (self.title or "").lower()
+            or text in self.body.lower()
+            or any(text in tag for tag in self.tags)
+        )
 
 
 class SettingRecord(PulseModel):

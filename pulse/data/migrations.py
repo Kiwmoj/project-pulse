@@ -440,6 +440,32 @@ _ADD_CHECKINS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_checkins_date ON checkins (entry_date)",
 )
 
+_ADD_JOURNAL_TAGS: tuple[str, ...] = (
+    # Tags live in their own table rather than in a comma-separated column,
+    # so that "show me everything tagged hills" is a join and not a LIKE
+    # against text that might match the middle of another word.
+    """
+    CREATE TABLE IF NOT EXISTS journal_tags (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id INTEGER NOT NULL REFERENCES journal_entries (id) ON DELETE CASCADE,
+        tag      TEXT    NOT NULL
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_tag ON journal_tags (entry_id, tag)",
+    "CREATE INDEX IF NOT EXISTS idx_journal_tag_name ON journal_tags (tag)",
+    # A milestone is a journal entry the student marked as one. There is no
+    # separate milestone table, because a milestone nobody wrote anything
+    # about would be a date with no meaning attached.
+    "ALTER TABLE journal_entries ADD COLUMN is_milestone INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE journal_entries ADD COLUMN updated_at TEXT",
+    # An entry may reflect on one recorded activity. Deleting the activity
+    # clears the link and keeps the writing: the reflection was the point,
+    # and losing it to tidy up a row would be the application deciding what
+    # the student meant.
+    "ALTER TABLE journal_entries ADD COLUMN activity_id INTEGER "
+    "REFERENCES activities (id) ON DELETE SET NULL",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -491,6 +517,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=11,
         name="daily_checkins",
         statements=_ADD_CHECKINS,
+    ),
+    Migration(
+        version=12,
+        name="journal_tags_and_milestones",
+        statements=_ADD_JOURNAL_TAGS,
     ),
 )
 

@@ -460,6 +460,7 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
                 title="Back on track",
                 body="Short run before school. Legs felt heavy at first, fine after ten minutes.",
                 mood=4,
+                tags=("run", "morning"),
             )
         )
         data.journal.add(
@@ -468,6 +469,28 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
                 title="Busy day",
                 body="Double maths and a late practice. Kept the session short on purpose.",
                 mood=3,
+                tags=("school", "short"),
+            )
+        )
+        data.journal.add(
+            JournalEntry(
+                entry_date=day - timedelta(days=9),
+                title="First 10k without stopping",
+                body=(
+                    "Went out slower than usual and just kept going. "
+                    "Last kilometre hurt, but I did not walk once."
+                ),
+                mood=5,
+                is_milestone=True,
+                tags=("run", "milestone", "pb"),
+            )
+        )
+        data.journal.add(
+            JournalEntry(
+                entry_date=day - timedelta(days=16),
+                body="Sore all week. Took three days off and came back fine.",
+                mood=2,
+                tags=("recovery",),
             )
         )
     summary["journal"] = data.journal.count()

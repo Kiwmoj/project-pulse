@@ -105,18 +105,8 @@ NAV_PAGES: Final[tuple[PageSpec, ...]] = (
         key="journal",
         label="Journal",
         title="Journal",
-        subtitle="How the work felt",
+        subtitle="How the work felt, in your own words",
         icon="journal",
-        summary=(
-            "Journal will be a short daily reflection: how training felt, how "
-            "school went, and what to change tomorrow."
-        ),
-        planned=(
-            "Daily entries with an optional mood rating",
-            "Prompts tied to the day's activity",
-            "Search and review across the term",
-        ),
-        phase="Phase 6",
     ),
     PageSpec(
         key="settings",
