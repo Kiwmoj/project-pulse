@@ -201,6 +201,13 @@ QSS = r'''
 }
 #CollectionSummary { font-size: ${fs_body}px; font-weight: 600; color: $text_primary; }
 
+/* ============================= study mode ========================= */
+#FocusTimer {
+    background-color: $surface_alt;
+    border: 1px solid $accent_border;
+    border-radius: ${radius_lg}px;
+}
+
 /* ============================== quests ============================ */
 /* A quest taken on is bordered like a card in play; a suggestion is
    dashed, because nothing has been decided about it yet. */

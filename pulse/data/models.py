@@ -483,3 +483,45 @@ class QuestStep(PulseModel):
     amount: int = Field(default=1, ge=1, le=1000)
     note: str | None = Field(default=None, max_length=200)
     created_at: str | None = None
+
+
+FocusStatus = Literal["running", "finished", "stopped", "interrupted"]
+
+
+class FocusSession(PulseModel):
+    """One stretch of study, as it happened rather than as it was planned.
+
+    ``planned_minutes`` is what the student set out to do; ``focus_seconds``
+    is what the clock actually counted, which is smaller when a session was
+    stopped early and never larger than the time that really passed. A session
+    Pulse never saw end is marked ``interrupted`` and keeps the seconds it had
+    reached, because a session that ran is a session that happened.
+    """
+
+    id: int | None = None
+    occurred_on: date
+    started_at: str
+    ended_at: str | None = None
+    planned_minutes: int = Field(default=25, ge=1, le=240)
+    focus_seconds: int = Field(default=0, ge=0)
+    break_seconds: int = Field(default=0, ge=0)
+    subject: str | None = Field(default=None, max_length=60)
+    notes: str | None = Field(default=None, max_length=500)
+    status: FocusStatus = "running"
+
+    @property
+    def is_running(self) -> bool:
+        return self.status == "running"
+
+    @property
+    def focus_minutes(self) -> int:
+        """Whole minutes of focus, rounded down - never rounded up."""
+        return self.focus_seconds // 60
+
+    @property
+    def break_minutes(self) -> int:
+        return self.break_seconds // 60
+
+    @property
+    def reached_the_plan(self) -> bool:
+        return self.focus_seconds >= self.planned_minutes * 60

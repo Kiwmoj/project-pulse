@@ -8,12 +8,13 @@ empty states rather than sample numbers.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from pulse.core.datetime_utils import today
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.models import (
+    FocusSession,
     Activity,
     Exercise,
     ExerciseSet,
@@ -209,6 +210,57 @@ def _seed_logged_sets(data: DataContext, day: date) -> None:
         data.exercise_sets.replace_for_activity(activity.id, logged)
 
 
+#: Focus sessions over the last fortnight: (days back, hour, minutes planned,
+#: minutes actually focused, break minutes, subject, note, status).
+_STUDY_PLAN: tuple[tuple[int, int, int, int, int, str, str | None, str], ...] = (
+    (0, 17, 25, 25, 5, "Physics", "Past paper, section B", "finished"),
+    (0, 19, 40, 31, 0, "Maths", "Stopped when it stopped going in", "stopped"),
+    (1, 16, 25, 25, 5, "French", None, "finished"),
+    (2, 18, 50, 50, 10, "Physics", "Fields and forces", "finished"),
+    (3, 17, 25, 12, 0, "History", "Interrupted by practice", "stopped"),
+    (5, 16, 40, 40, 5, "Maths", "Mechanics problems", "finished"),
+    (6, 20, 25, 25, 0, "English", "Essay plan", "finished"),
+    (8, 17, 50, 44, 10, "Physics", None, "stopped"),
+    (9, 16, 25, 25, 5, "French", "Vocabulary", "finished"),
+    (12, 18, 40, 40, 5, "Maths", None, "finished"),
+)
+
+
+def _seed_focus_sessions(data: DataContext, day: date) -> int:
+    """A fortnight of study, including the sessions that were cut short."""
+    if data.focus.count():
+        return 0
+    written = 0
+    for (
+        offset,
+        hour,
+        planned,
+        focused,
+        break_minutes,
+        subject,
+        note,
+        status,
+    ) in _STUDY_PLAN:
+        occurred = day - timedelta(days=offset)
+        started = datetime.combine(occurred, time(hour, 0))
+        ended = started + timedelta(minutes=focused + break_minutes)
+        data.focus.start(
+            FocusSession(
+                occurred_on=occurred,
+                started_at=started.isoformat(timespec="seconds"),
+                ended_at=ended.isoformat(timespec="seconds"),
+                planned_minutes=planned,
+                focus_seconds=focused * 60,
+                break_seconds=break_minutes * 60,
+                subject=subject,
+                notes=note,
+                status=status,
+            )
+        )
+        written += 1
+    return written
+
+
 def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[str, int]:
     """Write a fortnight of plausible records. Returns a per-table count.
 
@@ -322,6 +374,9 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
             )
         )
     summary["journal"] = data.journal.count()
+
+    _seed_focus_sessions(data, day)
+    summary["focus_sessions"] = data.focus.count()
 
     logger.info("Demo data seeded: %s", summary)
     return summary

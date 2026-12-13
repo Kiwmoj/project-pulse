@@ -51,7 +51,10 @@ class InfoRow(QFrame):
         text_column = vbox(spacing=2)
         text_column.addWidget(styled_label(title, "RowTitle", parent=self))
         if meta:
-            text_column.addWidget(styled_label(meta, "RowMeta", parent=self))
+            # The meta line wraps. A row that holds a sentence would otherwise
+            # set a minimum width for the whole page, and push everything else
+            # out of a narrow window to keep one line unbroken.
+            text_column.addWidget(styled_label(meta, "RowMeta", parent=self, wrap=True))
         layout.addLayout(text_column, 1)
 
         if trailing:

@@ -19,6 +19,7 @@ from pulse.services.recommendation_service import RecommendationService
 from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
 from pulse.services.settings_service import SettingsService
+from pulse.services.study_service import StudyService
 from pulse.services.strength_service import StrengthService
 from pulse.services.training_service import TrainingService
 from pulse.services.treadmill_service import TreadmillService
@@ -42,6 +43,7 @@ class Services:
     xp: XPService
     achievements: AchievementService
     quests: QuestService
+    study: StudyService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
@@ -63,4 +65,5 @@ class Services:
             xp=xp,
             achievements=AchievementService(data, xp),
             quests=QuestService(data, xp),
+            study=StudyService(data),
         )

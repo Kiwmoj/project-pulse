@@ -359,6 +359,35 @@ _ADD_QUESTS: tuple[str, ...] = (
     "ON quest_progress (quest_id, recorded_on)",
 )
 
+_ADD_FOCUS_SESSIONS: tuple[str, ...] = (
+    # A focus session is written when it starts, not when it ends, and the
+    # seconds are written as they accumulate. A session Pulse never saw end -
+    # the laptop lid closed, the application was quit - is therefore still on
+    # record for the minutes it did run, rather than vanishing.
+    """
+    CREATE TABLE IF NOT EXISTS focus_sessions (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        occurred_on     TEXT    NOT NULL,
+        started_at      TEXT    NOT NULL,
+        ended_at        TEXT,
+        planned_minutes INTEGER NOT NULL,
+        focus_seconds   INTEGER NOT NULL DEFAULT 0,
+        break_seconds   INTEGER NOT NULL DEFAULT 0,
+        subject         TEXT,
+        notes           TEXT,
+        status          TEXT    NOT NULL DEFAULT 'running',
+        CHECK (planned_minutes >= 1),
+        CHECK (focus_seconds >= 0),
+        CHECK (break_seconds >= 0),
+        CHECK (status IN ('running', 'finished', 'stopped', 'interrupted'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_focus_sessions_day "
+    "ON focus_sessions (occurred_on)",
+    "CREATE INDEX IF NOT EXISTS idx_focus_sessions_status "
+    "ON focus_sessions (status)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -395,6 +424,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=8,
         name="personal_quests_and_progress",
         statements=_ADD_QUESTS,
+    ),
+    Migration(
+        version=9,
+        name="focus_sessions",
+        statements=_ADD_FOCUS_SESSIONS,
     ),
 )
 

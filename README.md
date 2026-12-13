@@ -5,8 +5,8 @@
 This build carries the application shell and design system, the local
 database, and five working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, and **Achievements**, the experience, levels, achievement collection and
-personal quests. Analytics and
+library, **Study**, a focus timer and what it recorded, and **Achievements**, the
+experience, levels, achievement collection and personal quests. Analytics and
 Journal are scheduled for later phases and are represented here by honest empty
 states rather than placeholder controls.
 
@@ -184,6 +184,28 @@ Deleting a plan removes its exercises but keeps the sessions it produced —
 those happened — and the confirmation says so before anything is removed.
 "No plans yet" and "nothing matches these filters" are different states and
 say different things.
+
+### Study
+A focus timer that records what the clock actually ran.
+
+**The clock is written down as it runs.** A session's row exists from the
+moment it starts and its seconds are saved every fifteen ticks, so a session
+Pulse never saw end — the application was quit, the lid closed — is still on
+record for the time it did run. The next start-up closes it as *interrupted*
+rather than deleting it or rounding it up to the full planned length, and
+nothing is invented to fill the gap: Pulse cannot know whether you kept
+working.
+
+**Focus is counted, not estimated.** Paused time is not focus; break time is
+kept separately so neither can inflate the other; minutes are rounded down. A
+session stopped after seven minutes of fifty is recorded as seven minutes of
+fifty planned, and the history says "stopped early" in those words.
+
+**Studying earns no experience, and there is no streak.** A system that paid
+for hours at a desk would pay most to the student who slept least. After fifty
+minutes in a day the page suggests a ten-minute walk — once, as a suggestion —
+and never over the top of something in your timetable: if an exam or a lesson
+is running, it says so and waits.
 
 ### Achievements
 Experience points, the level they add up to, and the day each level arrived.
@@ -371,6 +393,7 @@ pulse/
 │   ├── xp_service.py           the experience rules, the ledger and levels
 │   ├── achievement_service.py  the achievement catalogue and its unlocking
 │   ├── quest_service.py        personal quests: suggesting, counting, finishing
+│   ├── study_service.py        focus sessions, the daily summary and the one nudge
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -391,8 +414,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 22,200 lines of Python across 124 modules, plus 7,400 lines of
-tests in 22 test modules.
+Roughly 23,700 lines of Python across 128 modules, plus 8,200 lines of
+tests in 24 test modules.
 
 ---
 
@@ -402,7 +425,7 @@ tests in 22 test modules.
 python -m pytest
 ```
 
-600 tests, all passing, covering:
+649 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -426,6 +449,8 @@ python -m pytest
 | Experience rules, the daily cap, levels and their dates, re-valuing and revoking, duplicate rewards, persistence | `test_xp_service.py` |
 | Achievement rules, unlocking once, dating from the records, shelves and filters, persistence | `test_achievement_service.py` |
 | Quests: suggesting without repeating, windows, every metric, finishing once, running out, persistence | `test_quest_service.py` |
+| Study: the clock written as it runs, interrupted sessions, paused time, the daily summary, no XP for studying | `test_study_service.py` |
+| Study page: starting, pausing, the break, ending early, closing the window mid-session | `test_study_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.

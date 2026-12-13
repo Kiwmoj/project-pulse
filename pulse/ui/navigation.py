@@ -64,6 +64,13 @@ NAV_PAGES: Final[tuple[PageSpec, ...]] = (
         icon="training",
     ),
     PageSpec(
+        key="study",
+        label="Study",
+        title="Study",
+        subtitle="Focus sessions, and what they added up to",
+        icon="timer",
+    ),
+    PageSpec(
         key="achievements",
         label="Achievements",
         title="Achievements",

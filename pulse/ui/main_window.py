@@ -34,6 +34,7 @@ from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
 from pulse.ui.pages.schedule_page import SchedulePage
 from pulse.ui.pages.settings_page import SettingsPage
+from pulse.ui.pages.study_page import StudyPage
 from pulse.ui.pages.training_page import TrainingPage
 from pulse.ui.theme.icons import app_icon
 from pulse.ui.theme.theme_manager import ThemeManager
@@ -149,6 +150,10 @@ class MainWindow(QMainWindow):
             return page
         if spec.key == "training":
             page = TrainingPage(spec, self._theme, self._services, parent=self)
+            page.data_changed.connect(self._on_records_changed)
+            return page
+        if spec.key == "study":
+            page = StudyPage(spec, self._theme, self._services, parent=self)
             page.data_changed.connect(self._on_records_changed)
             return page
         if spec.key == "achievements":
@@ -371,6 +376,11 @@ class MainWindow(QMainWindow):
                 return
 
         self._date_timer.stop()
+        # A focus session still running is closed with the seconds it has
+        # reached, so quitting records what happened rather than losing it.
+        study = self._pages.get("study")
+        if isinstance(study, StudyPage):
+            study.shut_down()
         self._save_window_state()
         logger.info("Main window closing")
         super().closeEvent(event)

@@ -105,6 +105,7 @@ def test_implemented_pages_carry_no_phase_tag() -> None:
         "schedule",
         "activity",
         "training",
+        "study",
         "achievements",
         "settings",
     }

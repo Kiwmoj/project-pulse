@@ -32,6 +32,7 @@ EXPECTED_TABLES = {
     "level_milestones",
     "quests",
     "quest_progress",
+    "focus_sessions",
     "schema_migrations",
 }
 
@@ -419,5 +420,52 @@ def test_quest_steps_go_when_the_quest_goes(tmp_path: Path) -> None:
         db.execute("DELETE FROM quests WHERE id = ?", (quest_id,))
 
         assert db.row_count("quest_progress") == 0
+    finally:
+        db.close()
+
+
+def test_focus_sessions_arrive_with_their_table(tmp_path: Path) -> None:
+    db = Database(tmp_path / "focus.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:8])
+        assert "focus_sessions" not in db.table_names()
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        assert "focus_sessions" in db.table_names()
+        db.execute(
+            "INSERT INTO focus_sessions (occurred_on, started_at, planned_minutes) "
+            "VALUES (?, ?, ?)",
+            ("2026-03-11", "2026-03-11T16:00:00", 25),
+        )
+        row = db.query_one("SELECT * FROM focus_sessions")
+        assert row is not None
+        assert row["status"] == "running"
+        assert row["focus_seconds"] == 0
+        assert row["ended_at"] is None
+    finally:
+        db.close()
+
+
+def test_a_focus_session_cannot_hold_an_impossible_clock(tmp_path: Path) -> None:
+    """Negative seconds and unknown statuses are refused by the schema."""
+    db = Database(tmp_path / "focus-checks.db")
+    db.connect()
+    try:
+        migrate(db)
+        with pytest.raises(DatabaseError):
+            db.execute(
+                "INSERT INTO focus_sessions "
+                "(occurred_on, started_at, planned_minutes, focus_seconds) "
+                "VALUES (?, ?, ?, ?)",
+                ("2026-03-11", "2026-03-11T16:00:00", 25, -1),
+            )
+        with pytest.raises(DatabaseError):
+            db.execute(
+                "INSERT INTO focus_sessions "
+                "(occurred_on, started_at, planned_minutes, status) VALUES (?, ?, ?, ?)",
+                ("2026-03-11", "2026-03-11T16:00:00", 25, "paused-forever"),
+            )
     finally:
         db.close()
