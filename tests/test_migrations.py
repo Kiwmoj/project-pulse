@@ -28,6 +28,8 @@ EXPECTED_TABLES = {
     "journal_entries",
     "exercises",
     "exercise_sets",
+    "xp_events",
+    "level_milestones",
     "schema_migrations",
 }
 
@@ -222,3 +224,104 @@ def test_removing_an_activity_removes_the_sets_logged_against_it(
     )
     memory_db.execute("DELETE FROM activities WHERE id = 1")
     assert memory_db.query_all("SELECT id FROM exercise_sets") == []
+
+
+def test_the_experience_ledger_arrives_with_its_own_table(memory_db: Database) -> None:
+    columns = set(memory_db.column_names("xp_events"))
+    assert {
+        "id",
+        "occurred_on",
+        "rule",
+        "points",
+        "detail",
+        "source_key",
+        "activity_id",
+        "awarded_at",
+    } <= columns
+
+
+def test_level_milestones_are_keyed_by_the_level(memory_db: Database) -> None:
+    assert set(memory_db.column_names("level_milestones")) >= {
+        "level",
+        "reached_on",
+        "total_xp",
+        "reached_at",
+    }
+    memory_db.execute(
+        "INSERT INTO level_milestones (level, reached_on, total_xp) VALUES (?, ?, ?)",
+        (2, "2026-03-11", 150),
+    )
+    with pytest.raises(DatabaseError):
+        memory_db.execute(
+            "INSERT INTO level_milestones (level, reached_on, total_xp) VALUES (?, ?, ?)",
+            (2, "2026-04-01", 150),
+        )
+
+
+def test_the_same_award_cannot_be_stored_twice(memory_db: Database) -> None:
+    """The database refuses a repeated reward, not only the service above it."""
+    memory_db.execute(
+        "INSERT INTO xp_events (occurred_on, rule, points, source_key) "
+        "VALUES (?, ?, ?, ?)",
+        ("2026-03-11", "session_recorded", 20, "activity:1"),
+    )
+    with pytest.raises(DatabaseError):
+        memory_db.execute(
+            "INSERT INTO xp_events (occurred_on, rule, points, source_key) "
+            "VALUES (?, ?, ?, ?)",
+            ("2026-03-11", "session_recorded", 20, "activity:1"),
+        )
+
+
+def test_an_award_cannot_be_worth_nothing(memory_db: Database) -> None:
+    with pytest.raises(DatabaseError):
+        memory_db.execute(
+            "INSERT INTO xp_events (occurred_on, rule, points, source_key) "
+            "VALUES (?, ?, ?, ?)",
+            ("2026-03-11", "session_recorded", 0, "activity:9"),
+        )
+
+
+def test_removing_an_activity_removes_the_experience_it_earned(
+    memory_db: Database,
+) -> None:
+    memory_db.execute(
+        "INSERT INTO activities (title, activity_type, occurred_on, "
+        "duration_minutes, intensity) VALUES (?, ?, ?, ?, ?)",
+        ("Morning run", "run", "2026-03-11", 30, "moderate"),
+    )
+    activity_id = int(memory_db.query_scalar("SELECT MAX(id) FROM activities", default=0))
+    memory_db.execute(
+        "INSERT INTO xp_events (occurred_on, rule, points, source_key, activity_id) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("2026-03-11", "session_recorded", 20, f"activity:{activity_id}", activity_id),
+    )
+
+    memory_db.execute("DELETE FROM activities WHERE id = ?", (activity_id,))
+
+    assert memory_db.row_count("xp_events") == 0
+
+
+def test_a_database_recorded_before_the_ledger_upgrades_untouched(
+    tmp_path: Path,
+) -> None:
+    """Experience arrives later; the records it is worked out from do not move."""
+    db = Database(tmp_path / "pre-xp.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:5])
+        db.execute(
+            "INSERT INTO activities (title, activity_type, occurred_on, "
+            "duration_minutes, intensity) VALUES (?, ?, ?, ?, ?)",
+            ("Morning run", "run", "2026-03-11", 30, "moderate"),
+        )
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        rows = db.query_all("SELECT title, duration_minutes FROM activities")
+        assert [(row["title"], row["duration_minutes"]) for row in rows] == [
+            ("Morning run", 30)
+        ]
+        assert db.row_count("xp_events") == 0
+    finally:
+        db.close()

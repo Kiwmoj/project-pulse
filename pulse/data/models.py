@@ -367,3 +367,38 @@ class ExerciseSet(PulseModel):
         if self.weight_kg is not None:
             return f"{self.weight_kg:g} kg"
         return "recorded"
+
+
+class XPEvent(PulseModel):
+    """One experience award, for one thing that is in the database.
+
+    ``rule`` names the rule that granted it and ``source_key`` names what it
+    was granted for ("activity:14", "week:2026-W11"). The pair is unique in
+    storage, so the same session can never pay out the same rule twice.
+    """
+
+    id: int | None = None
+    occurred_on: date
+    rule: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_]+$")
+    points: int = Field(gt=0, le=10000)
+    #: What it was for, in words, for the history list.
+    detail: str = Field(default="", max_length=120)
+    source_key: str = Field(min_length=1, max_length=60)
+    #: The session this award belongs to, when it belongs to one. Deleting
+    #: that session deletes the award with it.
+    activity_id: int | None = None
+    awarded_at: str | None = None
+
+
+class LevelMilestone(PulseModel):
+    """The day a level was first reached.
+
+    The current level is worked out from the ledger rather than stored, so
+    this is not a copy of it. It is a dated record: the student did reach that
+    level on that day, and removing a session later does not unmake the day.
+    """
+
+    level: int = Field(ge=2, le=1000)
+    reached_on: date
+    total_xp: int = Field(ge=0)
+    reached_at: str | None = None

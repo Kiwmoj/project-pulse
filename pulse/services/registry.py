@@ -20,6 +20,7 @@ from pulse.services.settings_service import SettingsService
 from pulse.services.strength_service import StrengthService
 from pulse.services.training_service import TrainingService
 from pulse.services.treadmill_service import TreadmillService
+from pulse.services.xp_service import XPService
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,7 @@ class Services:
     treadmill: TreadmillService
     recommendations: RecommendationService
     search: SearchService
+    xp: XPService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
@@ -53,4 +55,5 @@ class Services:
             treadmill=TreadmillService(data),
             recommendations=RecommendationService(data, schedule),
             search=SearchService(data),
+            xp=XPService(data),
         )

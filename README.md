@@ -3,11 +3,11 @@
 **Fitness, movement and productivity for students — on the Windows desktop.**
 
 This build carries the application shell and design system, the local
-database, and four working modules: the **Command Center** dashboard, the
-**Activity** feed, **My Schedule**, the weekly calendar, and **Training**, the
-plan library. Achievements, Analytics and Journal are scheduled for later
-phases and are represented here by honest empty states rather than placeholder
-controls.
+database, and five working modules: the **Command Center** dashboard, the
+**Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
+library, and **Achievements**, the experience and level record. Analytics and
+Journal are scheduled for later phases and are represented here by honest empty
+states rather than placeholder controls.
 
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
@@ -184,6 +184,39 @@ those happened — and the confirmation says so before anything is removed.
 "No plans yet" and "nothing matches these filters" are different states and
 say different things.
 
+### Achievements
+Experience points, the level they add up to, and the day each level arrived.
+
+**Experience describes records, not effort.** Every award points at something
+in the database — a session, a week of sessions — and the page reconciles the
+ledger against those records rather than firing on a button press. A database
+recorded before any of this existed therefore arrives with the experience it
+earned the first time the page is opened; an edited session is re-valued, and
+a deleted one takes its points with it. The same award cannot be collected
+twice: the rule and what it was granted for are unique in the schema, not
+merely checked in code.
+
+**The rules are stated, not inferred.** The page prints the whole rule book —
+20 XP for recording a session, 1 XP per five minutes up to an hour, 15 for
+following one of your own plans, 40 the first time you record a kind of
+activity, 25 for a week with movement on three separate days — beside what
+each has actually paid out so far. There is no hidden multiplier and no bonus
+you could only find by accident.
+
+**More is not better.** A day's sessions are worth at most 60 XP together;
+past that a session is still recorded in full, it simply stops being worth
+points. Nothing rewards training longer, training while hurt, or skipping a
+rest day, and a day off costs nothing — experience never decays. The two
+awards outside the cap are the ones a longer day cannot buy: trying a kind of
+activity for the first time, and a consistent week.
+
+A level is arithmetic on awards that can each be read back: the first step
+costs 150 XP and each step after costs 50 more than the one before. The day a
+level was first reached is recorded once, dated by the day the total crossed
+the mark rather than the day the ledger happened to be read, and it stays on
+record even if a session is deleted later — the experience goes, the day
+happened.
+
 ### Forms and dialogs
 Custom frameless dialogs rather than Qt's defaults: a header, the fields, and
 a footer whose primary button is the default. Validation is shown on the field
@@ -217,9 +250,9 @@ blocking it, because timetables genuinely overlap.
   history. Migrations run in order, each in its own transaction, and a failure
   leaves the database on its previous version.
 * Pydantic models for `UserProfile`, `SchoolSchedule`, `Activity`, `Workout`,
-  `WorkoutExercise`, `Exercise`, `ExerciseSet`, `Achievement`, `JournalEntry`
-  and `UserSettings`, so an invalid record can reach neither the database nor
-  the interface.
+  `WorkoutExercise`, `Exercise`, `ExerciseSet`, `Achievement`, `XPEvent`,
+  `LevelMilestone`, `JournalEntry` and `UserSettings`, so an invalid record can
+  reach neither the database nor the interface.
 * A repository per table, returning validated models; the UI writes no SQL.
 * Services sit between the two and hold the logic that is not about pixels:
   the feed and its filters, the week layout and its free gaps, the plan
@@ -233,6 +266,9 @@ blocking it, because timetables genuinely overlap.
   catalogue entry clears the link without erasing the record of having done it.
 * An activity and its sets are written in one transaction: either the session
   lands whole or it does not land at all.
+* The experience ledger is a projection of the records, kept in storage: an
+  award names the rule that granted it and what it was granted for, that pair
+  is unique, and an award made for a session is deleted with the session.
 
 ### Settings
 Appearance (theme, density), preferences (display name, start page, week
@@ -281,6 +317,7 @@ pulse/
 │   ├── training_service.py     the plan library and the use plans have had
 │   ├── treadmill_service.py    treadmill totals, records and trends
 │   ├── strength_service.py     exercise catalogue, logged sets, progression
+│   ├── xp_service.py           the experience rules, the ledger and levels
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -292,7 +329,7 @@ pulse/
 │   ├── widgets/                reusable components
 │   ├── dialogs/                custom dialogs, form fields, confirmation
 │   └── pages/                  Command Center, Activity, My Schedule,
-│                               Training, modules, Settings
+│                               Training, Achievements, modules, Settings
 └── assets/icons/               SVG icon set and brand mark
 
 tests/                          automated tests (pytest)
@@ -301,8 +338,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 18,000 lines of Python across 113 modules, plus 4,800 lines of
-tests in 17 test modules.
+Roughly 19,500 lines of Python across 118 modules, plus 5,800 lines of
+tests in 19 test modules.
 
 ---
 
@@ -312,7 +349,7 @@ tests in 17 test modules.
 python -m pytest
 ```
 
-436 tests, all passing, covering:
+480 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -333,6 +370,8 @@ python -m pytest
 | Treadmill totals, personal records, weekly and monthly trends | `test_treadmill_service.py` |
 | Exercise catalogue, logged sets, progression, atomic session writes | `test_strength_service.py` |
 | Training page, its three sections, plan, exercise and session forms, treadmill records, the strength lab | `test_training_interface.py` |
+| Experience rules, the daily cap, levels and their dates, re-valuing and revoking, duplicate rewards, persistence | `test_xp_service.py` |
+| Achievements page: the level card, the rule book, experience earned from existing records without a button | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

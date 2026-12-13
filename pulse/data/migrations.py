@@ -247,6 +247,49 @@ _ADD_STRENGTH_LAB: tuple[str, ...] = (
 )
 
 
+_ADD_XP_ENGINE: tuple[str, ...] = (
+    # The experience ledger. One row is one award, under one named rule, for
+    # one thing that is actually in the database - the ``source_key`` says
+    # which. That key and the rule together are unique, which is what makes an
+    # award impossible to collect twice: the same session cannot pay out its
+    # "session recorded" points on Monday and again on Tuesday.
+    #
+    # An award for a session points at it through ``activity_id`` as well, so
+    # deleting the session takes its experience with it. Experience in Pulse
+    # describes records the student still has, not records they once had.
+    """
+    CREATE TABLE IF NOT EXISTS xp_events (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        occurred_on TEXT    NOT NULL,
+        rule        TEXT    NOT NULL,
+        points      INTEGER NOT NULL,
+        detail      TEXT    NOT NULL DEFAULT '',
+        source_key  TEXT    NOT NULL,
+        activity_id INTEGER REFERENCES activities (id) ON DELETE CASCADE,
+        awarded_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (points > 0),
+        CHECK (length(trim(rule)) > 0),
+        CHECK (length(trim(source_key)) > 0),
+        UNIQUE (rule, source_key)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_xp_events_day ON xp_events (occurred_on DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_xp_events_activity ON xp_events (activity_id)",
+    # When each level was first reached. The level a student is on now is
+    # worked out from the ledger, so this table is not a copy of it: it is the
+    # record of a day, written once, when the total first crossed the mark.
+    """
+    CREATE TABLE IF NOT EXISTS level_milestones (
+        level      INTEGER PRIMARY KEY,
+        reached_on TEXT    NOT NULL,
+        total_xp   INTEGER NOT NULL,
+        reached_at TEXT    NOT NULL DEFAULT (datetime('now')),
+        CHECK (level >= 2),
+        CHECK (total_xp >= 0)
+    )
+    """,
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -268,6 +311,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=5,
         name="exercise_catalogue_and_logged_sets",
         statements=_ADD_STRENGTH_LAB,
+    ),
+    Migration(
+        version=6,
+        name="xp_ledger_and_level_milestones",
+        statements=_ADD_XP_ENGINE,
     ),
 )
 

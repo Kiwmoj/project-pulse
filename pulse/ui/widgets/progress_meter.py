@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -31,6 +31,7 @@ class ProgressMeter(QWidget):
         self._fraction = _clamp(fraction)
         self._thickness = thickness
         self._accent_role = accent_role
+        self._animation: QPropertyAnimation | None = None
         self.setFixedHeight(thickness)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         theme.theme_changed.connect(self.update)
@@ -44,6 +45,27 @@ class ProgressMeter(QWidget):
         if new_value != self._fraction:
             self._fraction = new_value
             self.update()
+
+    def animate_to(self, fraction: float, *, duration: int = 700) -> None:
+        """Run the bar up to a new fraction instead of jumping to it.
+
+        Used where the change is the news - a level just reached - and not for
+        ordinary redraws, where an animation would only delay the number the
+        student came to read.
+        """
+        target = _clamp(fraction)
+        if target == self._fraction:
+            return
+        animation = QPropertyAnimation(self, b"meterFraction", self)
+        animation.setDuration(max(0, duration))
+        animation.setStartValue(self._fraction)
+        animation.setEndValue(target)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._animation = animation
+        animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    #: Exposed as a Qt property so :meth:`animate_to` can drive it.
+    meterFraction = Property(float, fraction.fget, set_fraction)  # type: ignore[arg-type]
 
     def paintEvent(self, event: object) -> None:  # noqa: N802 - Qt naming
         del event

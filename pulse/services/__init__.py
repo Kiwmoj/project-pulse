@@ -32,6 +32,12 @@ from pulse.services.treadmill_service import (
     TreadmillSummary,
     TrendSeries,
 )
+from pulse.services.xp_service import (
+    LedgerEntry,
+    LevelStanding,
+    XPOverview,
+    XPService,
+)
 
 __all__ = [
     "ActivityFeed",
@@ -62,4 +68,8 @@ __all__ = [
     "TreadmillSummary",
     "TrendSeries",
     "WeekSchedule",
+    "LedgerEntry",
+    "LevelStanding",
+    "XPOverview",
+    "XPService",
 ]

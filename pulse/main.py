@@ -93,6 +93,7 @@ def _run_seed(config: object) -> int:
     from pulse.core.logging_setup import configure_logging
     from pulse.data.context import DataContext
     from pulse.data.demo_data import seed_demo_data
+    from pulse.services.xp_service import XPService
 
     assert isinstance(config, AppConfig)
     config.ensure_dirs()
@@ -100,6 +101,10 @@ def _run_seed(config: object) -> int:
     try:
         with DataContext.from_config(config) as data:
             summary = seed_demo_data(data)
+            # The experience ledger is worked out from the records rather than
+            # written alongside them, so it is brought up to date here the
+            # same way the application brings it up to date on start-up.
+            summary["xp_events"] = XPService(data).sync().awarded
     except PulseError as exc:
         print(f"Seeding failed: {exc}", file=sys.stderr)
         return 1

@@ -18,6 +18,7 @@ from pulse.data.repositories import (
     AchievementRepository,
     ActivityRepository,
     JournalRepository,
+    LevelMilestoneRepository,
     ScheduleRepository,
     SettingsRepository,
     UserProfileRepository,
@@ -25,6 +26,7 @@ from pulse.data.repositories import (
     ExerciseSetRepository,
     WorkoutExerciseRepository,
     WorkoutRepository,
+    XPRepository,
 )
 
 logger = get_logger(__name__)
@@ -71,6 +73,8 @@ class DataContext:
         self.exercises = ExerciseRepository(db)
         self.exercise_sets = ExerciseSetRepository(db)
         self.achievements = AchievementRepository(db)
+        self.xp = XPRepository(db)
+        self.levels = LevelMilestoneRepository(db)
         self.journal = JournalRepository(db)
 
     # ------------------------------------------------------------ life cycle

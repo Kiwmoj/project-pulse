@@ -94,5 +94,17 @@ def test_unimplemented_modules_describe_what_is_coming() -> None:
 
 
 def test_implemented_pages_carry_no_phase_tag() -> None:
+    """A page with a real page class behind it must not advertise a phase.
+
+    The tag is what :class:`ModulePage` prints, so leaving it on a module that
+    has shipped would promise work that is already done.
+    """
     implemented = {page.key for page in NAV_PAGES if page.is_implemented}
-    assert implemented == {"command_center", "settings"}
+    assert implemented == {
+        "command_center",
+        "schedule",
+        "activity",
+        "training",
+        "achievements",
+        "settings",
+    }

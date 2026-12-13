@@ -28,6 +28,7 @@ from pulse.services.registry import Services
 from pulse.services.search_service import SearchResult
 from pulse.ui.navigation import NAV_PAGES, DEFAULT_PAGE_KEY, PageSpec, page_for_key
 from pulse.ui.pages.base_page import BasePage
+from pulse.ui.pages.achievements_page import AchievementsPage
 from pulse.ui.pages.activity_page import ActivityPage
 from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
@@ -148,6 +149,10 @@ class MainWindow(QMainWindow):
             return page
         if spec.key == "training":
             page = TrainingPage(spec, self._theme, self._services, parent=self)
+            page.data_changed.connect(self._on_records_changed)
+            return page
+        if spec.key == "achievements":
+            page = AchievementsPage(spec, self._theme, self._services, parent=self)
             page.data_changed.connect(self._on_records_changed)
             return page
         if spec.key == "settings":

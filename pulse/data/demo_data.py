@@ -95,6 +95,17 @@ _STRENGTH_LOG: dict[str, tuple[tuple[str, int, int | None, float | None], ...]] 
 #: so the progression chart has something to show.
 _WEEKLY_STEP_KG: float = 2.0
 
+#: Sessions that were started from a plan, as ``{activity title: plan name}``.
+#: Starting a plan in the real application writes this link, so the seeded
+#: records carry it too - without it nothing would exercise the parts of Pulse
+#: that read "this session came from a plan".
+_SESSIONS_FROM_PLANS: dict[str, str] = {
+    "Strength session": "Full body base",
+    "Lower body": "Full body base",
+    "Mobility reset": "Evening mobility",
+    "Easy cycle": "Easy aerobic",
+}
+
 #: ``(name, focus, planned minutes, description, exercises)`` where each
 #: exercise is ``(name, sets, reps, load, rest seconds)``; ``None`` means the
 #: plan genuinely does not prescribe that measurement.
@@ -154,6 +165,24 @@ _ACHIEVEMENTS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("reflective", "Reflective", "Write ten journal entries.", "mindset", False),
     ("recovery_first", "Recovery First", "Log four recovery sessions.", "recovery", False),
 )
+
+
+def _link_sessions_to_plans(data: DataContext, day: date) -> int:
+    """Point the seeded sessions that came from a plan back at that plan.
+
+    Written after both are in, because the link needs the plan's identifier.
+    Returns how many sessions were linked.
+    """
+    plans = {plan.name: plan.id for plan in data.workouts.list_all()}
+    seeded_from = day - timedelta(days=_SEED_WEEKS * 7 + 7)
+    linked = 0
+    for activity in data.activities.list_between(seeded_from, day):
+        plan_id = plans.get(_SESSIONS_FROM_PLANS.get(activity.title, ""))
+        if plan_id is None or activity.id is None or activity.workout_id is not None:
+            continue
+        data.activities.update_columns(activity.id, {"workout_id": plan_id})
+        linked += 1
+    return linked
 
 
 def _seed_logged_sets(data: DataContext, day: date) -> None:
@@ -274,6 +303,7 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
             )
     summary["workouts"] = data.workouts.count()
     summary["workout_exercises"] = data.workout_exercises.count()
+    summary["sessions_from_plans"] = _link_sessions_to_plans(data, day)
 
     if data.exercises.count() == 0:
         for exercise_name, group, equipment in _EXERCISES:
