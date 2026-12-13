@@ -288,7 +288,9 @@ class ExamOverview:
         count = len(self.upcoming)
         word = "assessment" if count == 1 else "assessments"
         nearest = self.upcoming[0]
-        return f"{count} {word} ahead - next is {nearest.title.lower()} {nearest.countdown.lower()}"
+        # The title is the student's own words: it is printed as they wrote
+        # it, whatever the rest of the sentence does.
+        return f"{count} {word} ahead - next is {nearest.title} {nearest.countdown.lower()}"
 
     @property
     def planned_minutes(self) -> int:

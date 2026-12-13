@@ -317,7 +317,7 @@ def test_the_overview_says_what_is_next(exams: ExamService) -> None:
 
     overview = exams.overview(today=TODAY)
 
-    assert overview.summary == "2 assessments ahead - next is french speaking tomorrow"
+    assert overview.summary == "2 assessments ahead - next is French speaking tomorrow"
     assert overview.next_up is not None and overview.next_up.title == "French speaking"
 
 
