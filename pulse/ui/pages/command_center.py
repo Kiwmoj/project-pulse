@@ -53,6 +53,8 @@ _QUICK_LINKS: Final[tuple[str, ...]] = (
 #: to the page that owns them.
 _TIMELINE_LIMIT: Final[int] = 4
 _RECENT_LIMIT: Final[int] = 4
+#: Three cards across, until the window is too narrow for three.
+_SCHOOL_CARD_WIDTH: Final[int] = 260
 
 
 class CommandCenterPage(BasePage):
@@ -107,6 +109,7 @@ class CommandCenterPage(BasePage):
         self._build_week(snapshot)
         self._build_today(snapshot)
         self._build_recent(snapshot)
+        self._build_school(snapshot)
         self._build_suggestions()
         self._build_quick_links()
         self.add_stretch()
@@ -335,6 +338,104 @@ class CommandCenterPage(BasePage):
                 card.add_widget(ActivityRow(activity, self.theme, parent=self))
 
         self.add_widget(card)
+
+    # ------------------------------------------ E2. school and well-being
+
+    def _build_school(self, snapshot: DashboardSnapshot) -> None:
+        """Study, what is coming, and what the student said about today.
+
+        Three cards, each read from its own table. Nothing here is estimated,
+        and the check-in card shows what was said rather than a score made
+        out of it.
+        """
+        school = snapshot.school
+        self.add_widget(
+            SectionHeader(
+                "School and how you are",
+                hint="All of it read from your own records",
+                parent=self,
+            )
+        )
+
+        focus = Card(
+            "Focus today",
+            school.focus_label,
+            theme=self.theme,
+            icon_name="timer",
+            parent=self,
+        )
+        open_study = QPushButton("Open Study", focus)
+        open_study.setObjectName("LinkButton")
+        open_study.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_study.clicked.connect(lambda: self.navigate_requested.emit("study"))
+        focus.set_action(open_study)
+        focus.add_widget(
+            secondary(
+                "Focus time earns no points here, and skipping a day costs "
+                "none."
+                if not school.focus_minutes
+                else "Recorded by the clock on the Study page.",
+                parent=focus,
+                wrap=True,
+            )
+        )
+
+        exams = Card(
+            "Next up",
+            school.exam_label,
+            theme=self.theme,
+            icon_name="clipboard-check",
+            parent=self,
+        )
+        open_exams = QPushButton("Open Exams", exams)
+        open_exams.setObjectName("LinkButton")
+        open_exams.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_exams.clicked.connect(lambda: self.navigate_requested.emit("study"))
+        exams.set_action(open_exams)
+        if school.assessments_ahead > 1:
+            exams.add_widget(
+                secondary(
+                    f"{school.assessments_ahead} written down in the weeks ahead.",
+                    parent=exams,
+                    wrap=True,
+                )
+            )
+
+        checkin = Card(
+            "Today's check-in",
+            school.checkin_label,
+            theme=self.theme,
+            icon_name="mobility",
+            parent=self,
+        )
+        open_recovery = QPushButton(
+            "Check in" if not school.checked_in else "Open Recovery", checkin
+        )
+        open_recovery.setObjectName(
+            "PrimaryButton" if not school.checked_in else "LinkButton"
+        )
+        open_recovery.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_recovery.clicked.connect(lambda: self.navigate_requested.emit("recovery"))
+        checkin.set_action(open_recovery)
+        if school.lighter_day:
+            checkin.add_widget(
+                secondary(
+                    "You said today is a heavy one. The suggestion below is an "
+                    "easy day, and that is the whole of it.",
+                    parent=checkin,
+                    wrap=True,
+                )
+            )
+
+        self.add_widget(
+            build_responsive_grid(
+                [focus, exams, checkin],
+                columns=3,
+                min_item_width=_SCHOOL_CARD_WIDTH,
+                gap=16,
+                parent=self,
+            )
+        )
 
     # -------------------------------------------------- F. suggested activity
 

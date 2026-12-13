@@ -6,7 +6,7 @@ is built, navigated and driven exactly as the application does it.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterator
 
@@ -250,3 +250,91 @@ def test_seed_demo_populates_then_stays_idempotent(
     with DataContext.open(data_dir / "pulse.db") as data:
         assert data.schedule.count() == len(_TIMETABLE)
         assert data.activities.count() == len(_ACTIVITY_PLAN) * _SEED_WEEKS
+
+
+# ------------------------------------------- school and well-being section
+
+
+def _dashboard_text(page: CommandCenterPage) -> str:
+    from PySide6.QtWidgets import QLabel
+
+    return "\n".join(
+        label.text() for label in page.findChildren(QLabel) if label.isVisibleTo(page)
+    )
+
+
+def test_the_dashboard_reads_study_exams_and_the_check_in_from_the_database(
+    window: MainWindow, context: DataContext
+) -> None:
+    from pulse.data.models import Assessment, CheckIn, FocusSession
+
+    day = date.today()
+    context.focus.start(
+        FocusSession(
+            occurred_on=day,
+            started_at=f"{day.isoformat()}T16:00:00",
+            planned_minutes=50,
+            focus_seconds=50 * 60,
+            subject="Physics",
+            status="finished",
+        )
+    )
+    context.assessments.add(
+        Assessment(title="Physics paper 2", kind="exam", due_on=day + timedelta(days=2))
+    )
+    context.checkins.save(CheckIn(entry_date=day, energy=4, sleep_quality=4, soreness=2))
+
+    page = window._pages["command_center"]  # noqa: SLF001
+    assert isinstance(page, CommandCenterPage)
+    page.on_show()
+
+    words = _dashboard_text(page)
+    assert "50 min across 1 session" in words
+    assert "Physics paper 2 - in 2 days" in words
+    assert "energy good, sleep well, soreness a little" in words
+
+
+def test_the_dashboard_invites_a_check_in_when_there_is_none(
+    window: MainWindow,
+) -> None:
+    from PySide6.QtWidgets import QPushButton
+
+    page = window._pages["command_center"]  # noqa: SLF001
+    assert isinstance(page, CommandCenterPage)
+
+    assert "Not answered yet today" in _dashboard_text(page)
+    assert [
+        button
+        for button in page.findChildren(QPushButton)
+        if button.text() == "Check in" and button.isVisibleTo(page)
+    ]
+
+
+def test_a_heavy_check_in_makes_the_dashboard_offer_rest_and_nothing_else(
+    window: MainWindow, context: DataContext
+) -> None:
+    """The one place the two halves meet: what was said, and what follows."""
+    from pulse.data.models import Activity as ActivityModel, CheckIn
+    from pulse.ui.widgets.suggestion_card import SuggestionCard
+
+    day = date.today()
+    context.activities.add(
+        ActivityModel(
+            title="Long run",
+            activity_type="run",
+            occurred_on=day - timedelta(days=2),
+            duration_minutes=60,
+        )
+    )
+    context.checkins.save(CheckIn(entry_date=day, energy=1, soreness=5))
+
+    page = window._pages["command_center"]  # noqa: SLF001
+    assert isinstance(page, CommandCenterPage)
+    page.on_show()
+
+    cards = page.findChildren(SuggestionCard)
+    assert len(cards) == 1
+    assert cards[0].suggestion.rule == "recovery_checkin"
+    words = _dashboard_text(page)
+    assert "Rest" in words
+    assert "You said today is a heavy one" in words

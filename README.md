@@ -3,13 +3,13 @@
 **Fitness, movement and productivity for students — on the Windows desktop.**
 
 This build carries the application shell and design system, the local
-database, and five working modules: the **Command Center** dashboard, the
+database, and seven working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, **Study**, a focus timer, exams and the days they fall on, **Recovery**, the
-daily check-in, and **Achievements**, the
-experience, levels, achievement collection and personal quests. Analytics and
-Journal are scheduled for later phases and are represented here by honest empty
-states rather than placeholder controls.
+library, **Study**, a focus timer alongside exams and the days they fall on,
+**Recovery**, the daily check-in, and **Achievements**, the experience,
+levels, achievement collection and personal quests. Analytics and Journal are
+scheduled for later phases and are represented here by honest empty states
+rather than placeholder controls.
 
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
@@ -91,6 +91,10 @@ A dashboard built from one snapshot read, plus the recommendation engine:
   open it in the feed;
 * today's timetable as a timeline, with the free gaps between commitments;
 * recent activities with type, date, duration and distance where it applies;
+* **school and how you are** — focus time recorded today, the nearest exam
+  with its countdown, and what today's check-in said, each read from its own
+  table and each linking to the page it came from. When no check-in has been
+  answered the card says so and offers to open one, rather than guessing;
 * **suggested activities, each with the reason it was suggested** — the free
   period it fills, the average it compares against, or the commitment it
   follows. Nothing is suggested from an empty database.
@@ -252,6 +256,38 @@ Three things it deliberately does not do:
 
 Days that were never answered stay blank rather than counting as zero, and
 the page says so.
+
+### The week engine
+The scheduling engine reads the whole week rather than just the activity
+history: the timetable, what is due, how much focus time has been recorded,
+and what the student said about today. Every suggestion carries the sentence
+that produced it, with real numbers in it.
+
+| Rule | Fires when | Says |
+| --- | --- | --- |
+| `recovery_checkin` | today's check-in puts energy or sleep low, or soreness high | rest, or something very easy — **and nothing else** |
+| `busy_day` | the timetable and what is due make today heavy | a 20 minute walk, resting instead named as fine |
+| `before_exam` | something is sat or handed in today or tomorrow | short and easy, after the sitting ends |
+| `free_gap` | a long enough unbooked stretch is left today | fill the gap, naming the lessons either side |
+| `free_weekend` | a weekend day with nothing timetabled and nothing recorded | something longer, of a kind the student actually does |
+| `study_break` | 90 minutes of focus time already recorded today | stand up for 15 minutes |
+| `after_school` | the day's last commitment — lesson **or exam** — has an evening after it | after it finishes |
+| `recovery` | today is well above this student's own daily average | mobility rather than more |
+| `lapsed` | nothing recorded for several days | how many days, and the date |
+| `behind_week` | this week is behind the same point of last week | by how much, both totals given |
+
+Two restraints are tested rather than merely intended:
+
+- A check-in that asks for an easy day produces **one** suggestion. Offering
+  three more ideas underneath "take it easy" would be arguing with the
+  student.
+- On a day the timetable has already filled, the rules that push volume
+  (`lapsed`, `behind_week`) stay quiet. Telling someone who is at school for
+  six hours that they are behind last week is true and useless.
+
+No suggestion is ever placed over a lesson or an examination: a window that
+would overlap one is dropped rather than moved, because moving it would mean
+guessing at a day only the student can see.
 
 ### Achievements
 Experience points, the level they add up to, and the day each level arrived.
@@ -473,7 +509,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-722 tests, all passing, covering:
+756 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -501,6 +537,7 @@ python -m pytest
 | Study page: starting, pausing, the break, ending early, closing the window mid-session, the exams section | `test_study_interface.py` |
 | Exams: countdowns, revision windows, targets the student set, heavy days, the timetable left untouched | `test_exam_service.py` |
 | Check-ins: storing, correcting, clearing an answer, no combined score, no instruction to push through | `test_recovery_service.py` |
+| The week engine: each rule, the exclusive rest day, the quiet volume rules, nothing over a lesson or an exam | `test_week_engine.py` |
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 

@@ -34,6 +34,7 @@ EXPECTED_TABLES = {
     "quest_progress",
     "focus_sessions",
     "assessments",
+    "checkins",
     "schema_migrations",
 }
 
@@ -513,5 +514,61 @@ def test_an_assessment_of_an_unknown_kind_is_refused(tmp_path: Path) -> None:
                 "INSERT INTO assessments (title, due_on, kind) VALUES (?, ?, ?)",
                 ("Physics paper 2", "2026-05-18", "viva"),
             )
+    finally:
+        db.close()
+
+
+def test_a_day_can_hold_only_one_check_in(tmp_path: Path) -> None:
+    db = Database(tmp_path / "checkins.db")
+    db.connect()
+    try:
+        migrate(db)
+        db.execute(
+            "INSERT INTO checkins (entry_date, energy) VALUES (?, ?)", ("2026-03-11", 3)
+        )
+        with pytest.raises(DatabaseError, match="UNIQUE constraint failed"):
+            db.execute(
+                "INSERT INTO checkins (entry_date, energy) VALUES (?, ?)",
+                ("2026-03-11", 4),
+            )
+    finally:
+        db.close()
+
+
+def test_a_rating_outside_the_scale_is_refused_by_the_schema(tmp_path: Path) -> None:
+    """The scale is one to five, and the database says so too."""
+    db = Database(tmp_path / "checkin-scale.db")
+    db.connect()
+    try:
+        migrate(db)
+        for column in ("energy", "sleep_quality", "readiness", "soreness"):
+            with pytest.raises(DatabaseError):
+                db.execute(
+                    f"INSERT INTO checkins (entry_date, {column}) VALUES (?, ?)",  # noqa: S608
+                    (f"2026-04-{column[:2]}", 6),
+                )
+    finally:
+        db.close()
+
+
+def test_check_ins_arrive_without_touching_what_was_already_stored(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "upgrade-11.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:10])
+        db.execute(
+            "INSERT INTO assessments (title, due_on) VALUES (?, ?)",
+            ("Physics paper 2", "2026-05-18"),
+        )
+        before = [dict(row) for row in db.query_all("SELECT * FROM assessments")]
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        assert "checkins" in db.table_names()
+        assert [
+            dict(row) for row in db.query_all("SELECT * FROM assessments")
+        ] == before
     finally:
         db.close()

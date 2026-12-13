@@ -21,7 +21,9 @@ from pulse.core.datetime_utils import (
 )
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
-from pulse.data.models import Activity, SchoolScheduleEntry
+from pulse.data.models import Activity, Assessment, SchoolScheduleEntry
+from pulse.services.exam_service import ExamService
+from pulse.services.recovery_service import RecoveryService
 
 logger = get_logger(__name__)
 
@@ -137,6 +139,57 @@ class ProgressSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class SchoolDay:
+    """School and well-being, as the Command Center shows them.
+
+    Every field here is read from a table. The check-in half is what the
+    student said about today - never a score worked out from it - and when
+    they have said nothing, this says nothing.
+    """
+
+    #: Focus minutes recorded today, and how many sessions that was.
+    focus_minutes: int = 0
+    focus_sessions: int = 0
+    #: The nearest assessment still ahead, with its countdown in words.
+    next_assessment: Assessment | None = None
+    countdown: str = ""
+    assessments_ahead: int = 0
+    #: Today's check-in, if there is one.
+    checked_in: bool = False
+    checkin_summary: str = ""
+    #: Set when today's own answers point at an easier day.
+    lighter_day: bool = False
+
+    @property
+    def is_empty(self) -> bool:
+        return not (
+            self.focus_minutes
+            or self.next_assessment is not None
+            or self.checked_in
+        )
+
+    @property
+    def focus_label(self) -> str:
+        if not self.focus_minutes:
+            return "No focus time recorded today"
+        sessions = "session" if self.focus_sessions == 1 else "sessions"
+        return (
+            f"{format_duration(self.focus_minutes)} across "
+            f"{self.focus_sessions} {sessions}"
+        )
+
+    @property
+    def exam_label(self) -> str:
+        if self.next_assessment is None:
+            return "Nothing written down"
+        return f"{self.next_assessment.title} - {self.countdown.lower()}"
+
+    @property
+    def checkin_label(self) -> str:
+        return self.checkin_summary if self.checked_in else "Not answered yet today"
+
+
+@dataclass(frozen=True, slots=True)
 class DashboardSnapshot:
     """Everything the Command Center renders, read in one pass."""
 
@@ -147,6 +200,7 @@ class DashboardSnapshot:
     upcoming: tuple[SchoolScheduleEntry, ...] = field(default_factory=tuple)
     recent: tuple[Activity, ...] = field(default_factory=tuple)
     progress: ProgressSummary = ProgressSummary(0, 0, 0, 0, 0, 0, 0)
+    school: SchoolDay = SchoolDay()
 
     @property
     def is_first_run(self) -> bool:
@@ -157,9 +211,18 @@ class DashboardSnapshot:
 class DashboardService:
     """Reads the database and assembles a :class:`DashboardSnapshot`."""
 
-    def __init__(self, data: DataContext, *, week_start: int = 0) -> None:
+    def __init__(
+        self,
+        data: DataContext,
+        *,
+        week_start: int = 0,
+        exams: ExamService | None = None,
+        recovery: RecoveryService | None = None,
+    ) -> None:
         self._data = data
         self._week_start = week_start
+        self._exams = exams or ExamService(data)
+        self._recovery = recovery or RecoveryService(data)
 
     @property
     def week_start(self) -> int:
@@ -190,6 +253,7 @@ class DashboardService:
             upcoming=tuple(self._data.schedule.list_upcoming_on_day(day.weekday(), clock, limit=4)),
             recent=tuple(self._data.activities.list_recent(limit=5)),
             progress=self._progress(day),
+            school=self._school_day(day),
         )
         logger.debug(
             "Dashboard snapshot built (first_run=%s, week_total=%s min)",
@@ -199,6 +263,25 @@ class DashboardService:
         return snapshot
 
     # ---------------------------------------------------------------- private
+
+    def _school_day(self, day: date) -> SchoolDay:
+        """Study, exams and the check-in, each read from its own table."""
+        sessions = [
+            item for item in self._data.focus.list_for_day(day) if item.focus_seconds > 0
+        ]
+        assessment = self._exams.next_assessment(today=day)
+        card = self._exams.card(assessment.id or 0, today=day) if assessment else None
+        checkin = self._recovery.for_day(day)
+        return SchoolDay(
+            focus_minutes=round(sum(item.focus_seconds for item in sessions) / 60),
+            focus_sessions=len(sessions),
+            next_assessment=assessment,
+            countdown=card.countdown if card else "",
+            assessments_ahead=self._data.assessments.count_upcoming(day),
+            checked_in=checkin.exists,
+            checkin_summary=checkin.summary if checkin.exists else "",
+            lighter_day=self._recovery.lighter_day_wanted(day=day),
+        )
 
     def _today_overview(self, day: date, clock: time) -> TodayOverview:
         activities = self._data.activities.list_for_date(day)

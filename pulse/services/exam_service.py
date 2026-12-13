@@ -336,6 +336,12 @@ class ExamService:
 
     # ----------------------------------------------------------------- reads
 
+    def next_assessment(self, *, today: date | None = None) -> Assessment | None:
+        """The nearest thing still ahead, or None."""
+        day = today or today_date()
+        ahead = self._data.assessments.list_upcoming(day)
+        return ahead[0] if ahead else None
+
     def upcoming(self, *, today: date | None = None, limit: int | None = None):
         day = today or today_date()
         sessions = self._data.focus.list_between(day - timedelta(days=365), day)

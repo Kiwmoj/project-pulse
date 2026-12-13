@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import date, time, timedelta
 
 from pulse.data.context import DataContext
-from pulse.data.models import Achievement, Activity, JournalEntry, UserProfile
+from pulse.data.models import (
+    Achievement,
+    Activity,
+    Assessment,
+    CheckIn,
+    FocusSession,
+    JournalEntry,
+    UserProfile,
+)
 from pulse.services.dashboard_service import DashboardService
 
 
@@ -126,3 +134,92 @@ def test_streak_breaks_after_two_quiet_days(context: DataContext, today: date) -
 def test_display_name_comes_from_the_profile(context: DataContext, today: date) -> None:
     context.profiles.save(UserProfile(display_name="Alex"))
     assert DashboardService(context).snapshot(reference=today).display_name == "Alex"
+
+
+# ------------------------------------------------- school and well-being
+
+
+def test_the_school_section_is_quiet_until_there_is_something_to_say(
+    context: DataContext, today: date
+) -> None:
+    school = DashboardService(context).snapshot(reference=today).school
+
+    assert school.is_empty
+    assert school.focus_label == "No focus time recorded today"
+    assert school.exam_label == "Nothing written down"
+    assert school.checkin_label == "Not answered yet today"
+
+
+def test_focus_time_on_the_dashboard_comes_from_the_focus_table(
+    context: DataContext, today: date
+) -> None:
+    for minutes in (25, 35):
+        context.focus.start(
+            FocusSession(
+                occurred_on=today,
+                started_at=f"{today.isoformat()}T16:00:00",
+                planned_minutes=minutes,
+                focus_seconds=minutes * 60,
+                status="finished",
+            )
+        )
+    context.focus.start(
+        FocusSession(
+            occurred_on=today - timedelta(days=1),
+            started_at=f"{today.isoformat()}T16:00:00",
+            planned_minutes=60,
+            focus_seconds=3600,
+            status="finished",
+        )
+    )
+
+    school = DashboardService(context).snapshot(reference=today).school
+
+    assert school.focus_minutes == 60
+    assert school.focus_sessions == 2
+    assert school.focus_label == "1 h across 2 sessions"
+
+
+def test_the_dashboard_names_the_nearest_assessment_and_counts_the_rest(
+    context: DataContext, today: date
+) -> None:
+    context.assessments.add(
+        Assessment(title="Physics paper 2", kind="exam", due_on=today + timedelta(days=7))
+    )
+    context.assessments.add(
+        Assessment(title="French speaking", kind="test", due_on=today + timedelta(days=1))
+    )
+
+    school = DashboardService(context).snapshot(reference=today).school
+
+    assert school.next_assessment is not None
+    assert school.next_assessment.title == "French speaking"
+    assert school.countdown == "Tomorrow"
+    assert school.exam_label == "French speaking - tomorrow"
+    assert school.assessments_ahead == 2
+
+
+def test_the_dashboard_repeats_the_check_in_without_scoring_it(
+    context: DataContext, today: date
+) -> None:
+    context.checkins.save(
+        CheckIn(entry_date=today, energy=2, sleep_quality=3, soreness=4)
+    )
+
+    school = DashboardService(context).snapshot(reference=today).school
+
+    assert school.checked_in
+    assert school.checkin_label == "energy low, sleep alright, soreness sore"
+    assert school.lighter_day
+    assert not hasattr(school, "readiness_score")
+
+
+def test_a_cheerful_check_in_does_not_ask_for_a_lighter_day(
+    context: DataContext, today: date
+) -> None:
+    context.checkins.save(CheckIn(entry_date=today, energy=5, sleep_quality=4, soreness=1))
+
+    school = DashboardService(context).snapshot(reference=today).school
+
+    assert school.checked_in
+    assert not school.lighter_day

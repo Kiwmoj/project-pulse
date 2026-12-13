@@ -55,21 +55,27 @@ class Services:
         prefs = settings or SettingsService(data)
         schedule = ScheduleService(data)
         xp = XPService(data)
+        exams = ExamService(data)
+        recovery = RecoveryService(data)
         return cls(
             data=data,
             settings=prefs,
-            dashboard=DashboardService(data, week_start=prefs.week_start()),
+            dashboard=DashboardService(
+                data, week_start=prefs.week_start(), exams=exams, recovery=recovery
+            ),
             activity=ActivityService(data),
             schedule=schedule,
             strength=StrengthService(data),
             training=TrainingService(data),
             treadmill=TreadmillService(data),
-            recommendations=RecommendationService(data, schedule),
+            recommendations=RecommendationService(
+                data, schedule, exams=exams, recovery=recovery
+            ),
             search=SearchService(data),
             xp=xp,
             achievements=AchievementService(data, xp),
             quests=QuestService(data, xp),
             study=StudyService(data),
-            exams=ExamService(data),
-            recovery=RecoveryService(data),
+            exams=exams,
+            recovery=recovery,
         )

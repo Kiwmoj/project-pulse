@@ -65,11 +65,12 @@ class SuggestionCard(QFrame):
         )
         layout.addLayout(text, 1)
 
-        record = QPushButton("Record this", self)
-        record.setObjectName("GhostButton")
-        record.setCursor(Qt.CursorShape.PointingHandCursor)
-        record.setToolTip("Open the activity form filled in from this suggestion")
-        record.clicked.connect(lambda: self.accepted.emit(suggestion))
-        layout.addWidget(record, 0, Qt.AlignmentFlag.AlignVCenter)
+        if suggestion.actionable:
+            record = QPushButton("Record this", self)
+            record.setObjectName("GhostButton")
+            record.setCursor(Qt.CursorShape.PointingHandCursor)
+            record.setToolTip("Open the activity form filled in from this suggestion")
+            record.clicked.connect(lambda: self.accepted.emit(suggestion))
+            layout.addWidget(record, 0, Qt.AlignmentFlag.AlignVCenter)
 
         sync_height_for_width(self)
