@@ -278,13 +278,26 @@ class WorkoutExercise(PulseModel):
 
 
 class Achievement(PulseModel):
-    """A milestone. ``unlocked_at`` is ``None`` while it is still locked."""
+    """A milestone, its rule, and whether the records have met it yet.
+
+    ``rule`` and ``target`` are what the achievement engine counts towards;
+    they are defined in code and written onto the row, so the catalogue can
+    change between builds without the record of what was earned changing with
+    it. ``achieved_on`` is the day the records say it was earned, which is not
+    always the day Pulse noticed - ``unlocked_at`` is that.
+    """
 
     id: int | None = None
     code: str = Field(min_length=1, max_length=50, pattern=r"^[a-z0-9_]+$")
     title: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=300)
     category: str = Field(default="general", max_length=40)
+    #: The rule that unlocks it. ``None`` on a row from a build that had none.
+    rule: str | None = Field(default=None, max_length=40)
+    target: int = Field(default=1, ge=1, le=100000)
+    xp_reward: int = Field(default=0, ge=0, le=1000)
+    position: int = Field(default=0, ge=0, le=1000)
+    achieved_on: date | None = None
     unlocked_at: str | None = None
     created_at: str | None = None
 

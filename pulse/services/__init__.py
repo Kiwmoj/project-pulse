@@ -5,6 +5,12 @@ accept and return plain values or dataclasses, never Qt objects, so they can be
 tested headlessly.
 """
 
+from pulse.services.achievement_service import (
+    AchievementCard,
+    AchievementService,
+    Collection,
+    CollectionFilter,
+)
 from pulse.services.activity_service import ActivityFeed, ActivityService, FeedFilter
 from pulse.services.dashboard_service import DashboardService, DashboardSnapshot
 from pulse.services.recommendation_service import RecommendationService, Suggestion
@@ -40,6 +46,10 @@ from pulse.services.xp_service import (
 )
 
 __all__ = [
+    "AchievementCard",
+    "AchievementService",
+    "Collection",
+    "CollectionFilter",
     "ActivityFeed",
     "ActivityService",
     "PlanFilter",

@@ -10,11 +10,10 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from pulse.core.datetime_utils import iso_now, today
+from pulse.core.datetime_utils import today
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.models import (
-    Achievement,
     Activity,
     Exercise,
     ExerciseSet,
@@ -157,16 +156,6 @@ _WORKOUTS: tuple[tuple[str, str, int, str, tuple[tuple[str, int | None, str | No
     ),
 )
 
-_ACHIEVEMENTS: tuple[tuple[str, str, str, str, bool], ...] = (
-    ("first_steps", "First Steps", "Log your first activity.", "movement", True),
-    ("seven_day_streak", "Seven Days", "Stay active seven days in a row.", "consistency", True),
-    ("early_riser", "Early Riser", "Train before 07:00 five times.", "consistency", False),
-    ("strong_start", "Strong Start", "Complete ten strength sessions.", "training", False),
-    ("reflective", "Reflective", "Write ten journal entries.", "mindset", False),
-    ("recovery_first", "Recovery First", "Log four recovery sessions.", "recovery", False),
-)
-
-
 def _link_sessions_to_plans(data: DataContext, day: date) -> int:
     """Point the seeded sessions that came from a plan back at that plan.
 
@@ -224,7 +213,7 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
     """Write a fortnight of plausible records. Returns a per-table count.
 
     Existing rows are left alone, so running it twice does not duplicate the
-    timetable or the achievement catalogue.
+    timetable or the exercise catalogue.
     """
     day = reference or today()
     summary: dict[str, int] = {}
@@ -314,18 +303,6 @@ def seed_demo_data(data: DataContext, *, reference: date | None = None) -> dict[
     summary["exercises"] = data.exercises.count()
     summary["exercise_sets"] = data.exercise_sets.count()
 
-    if data.achievements.count() == 0:
-        for code, title, description, category, unlocked in _ACHIEVEMENTS:
-            data.achievements.add(
-                Achievement(
-                    code=code,
-                    title=title,
-                    description=description,
-                    category=category,
-                    unlocked_at=iso_now() if unlocked else None,
-                )
-            )
-    summary["achievements"] = data.achievements.count()
 
     if data.journal.count() == 0:
         data.journal.add(

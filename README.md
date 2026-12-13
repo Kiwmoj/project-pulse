@@ -5,7 +5,7 @@
 This build carries the application shell and design system, the local
 database, and five working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
-library, and **Achievements**, the experience and level record. Analytics and
+library, and **Achievements**, the experience, levels and achievement collection. Analytics and
 Journal are scheduled for later phases and are represented here by honest empty
 states rather than placeholder controls.
 
@@ -217,6 +217,25 @@ the mark rather than the day the ledger happened to be read, and it stays on
 record even if a session is deleted later — the experience goes, the day
 happened.
 
+#### The collection
+Sixteen achievements across movement, consistency, training, recovery,
+reflection and progress. **Each one is a rule over the records, not a flag
+somebody can set**: there is no method anywhere that unlocks an achievement by
+hand, and the catalogue lives in code while the database keeps the one thing
+code cannot — whether the records have met the rule, and on what day.
+
+A locked card shows its rule and how far your records have got towards it
+("3 of 5 kinds"), because a goal that cannot be aimed at is a surprise rather
+than a goal. An earned card carries the day it was earned, taken from the
+record that completed it rather than from the day Pulse happened to look — so
+a database recorded before the collection existed is dated honestly.
+
+**Nothing here rewards not resting.** There is no streak, no seven-days-in-a-
+row and no badge for the longest session: a week counts as consistent at three
+days out of seven, and the catalogue stops at five. An achievement already
+earned stays earned if the sessions behind it are later deleted — the
+experience goes with them, the day happened.
+
 ### Forms and dialogs
 Custom frameless dialogs rather than Qt's defaults: a header, the fields, and
 a footer whose primary button is the default. Validation is shown on the field
@@ -269,6 +288,10 @@ blocking it, because timetables genuinely overlap.
 * The experience ledger is a projection of the records, kept in storage: an
   award names the rule that granted it and what it was granted for, that pair
   is unique, and an award made for a session is deleted with the session.
+* The achievement catalogue is defined in code and written onto the rows on
+  start-up; the rows keep the unlock and the day it was earned. A row from an
+  older build whose rule is gone is left alone rather than deleted, and is not
+  counted in a total no card adds up to.
 
 ### Settings
 Appearance (theme, density), preferences (display name, start page, week
@@ -318,6 +341,7 @@ pulse/
 │   ├── treadmill_service.py    treadmill totals, records and trends
 │   ├── strength_service.py     exercise catalogue, logged sets, progression
 │   ├── xp_service.py           the experience rules, the ledger and levels
+│   ├── achievement_service.py  the achievement catalogue and its unlocking
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -338,8 +362,8 @@ pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 19,500 lines of Python across 118 modules, plus 5,800 lines of
-tests in 19 test modules.
+Roughly 20,600 lines of Python across 120 modules, plus 6,500 lines of
+tests in 20 test modules.
 
 ---
 
@@ -349,7 +373,7 @@ tests in 19 test modules.
 python -m pytest
 ```
 
-480 tests, all passing, covering:
+542 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -371,7 +395,8 @@ python -m pytest
 | Exercise catalogue, logged sets, progression, atomic session writes | `test_strength_service.py` |
 | Training page, its three sections, plan, exercise and session forms, treadmill records, the strength lab | `test_training_interface.py` |
 | Experience rules, the daily cap, levels and their dates, re-valuing and revoking, duplicate rewards, persistence | `test_xp_service.py` |
-| Achievements page: the level card, the rule book, experience earned from existing records without a button | `test_achievements_interface.py` |
+| Achievement rules, unlocking once, dating from the records, shelves and filters, persistence | `test_achievement_service.py` |
+| Achievements page: the level card, the rule book, the collection and its filters, experience earned from existing records without a button | `test_achievements_interface.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

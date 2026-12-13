@@ -12,11 +12,14 @@ each be read back, which is why the rule book is printed on the page.
 
 from __future__ import annotations
 
+from typing import Final
+
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
 from pulse.core.datetime_utils import format_full_date, today as today_date
 from pulse.core.logging_setup import get_logger
+from pulse.services.achievement_service import Collection, CollectionFilter
 from pulse.services.registry import Services
 from pulse.services.xp_service import (
     DAILY_SESSION_CAP,
@@ -29,8 +32,11 @@ from pulse.services.xp_service import (
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.achievement_tile import AchievementTile
 from pulse.ui.widgets.card import Card
+from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.empty_state import EmptyState
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.labels import (
     badge,
     caption,
@@ -42,10 +48,24 @@ from pulse.ui.widgets.list_row import InfoRow
 from pulse.ui.widgets.progress_meter import ProgressMeter
 from pulse.ui.widgets.responsive_grid import build_responsive_grid
 from pulse.ui.widgets.section import PageHeader
+from pulse.ui.widgets.segmented import SegmentedControl
 from pulse.ui.widgets.spark_bars import SparkBars
 from pulse.ui.widgets.stat_tile import StatTile
 
 logger = get_logger(__name__)
+
+
+#: The sections this page holds. Progress is the one it opens on.
+PROGRESS: Final[str] = "progress"
+COLLECTION: Final[str] = "collection"
+SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
+    ("Progress", PROGRESS),
+    ("Collection", COLLECTION),
+)
+SECTIONS: Final[frozenset[str]] = frozenset({PROGRESS, COLLECTION})
+
+#: How wide an achievement card wants to be before the grid adds a column.
+_TILE_WIDTH: Final[int] = 300
 
 
 class AchievementsPage(BasePage):
@@ -65,7 +85,12 @@ class AchievementsPage(BasePage):
         super().__init__(spec, theme, parent=parent)
         self._services = services
         self._overview: XPOverview | None = None
+        self._collection: Collection | None = None
         self._meter: ProgressMeter | None = None
+        self._section: str = PROGRESS
+        self._collection_filter = CollectionFilter()
+        #: Earned on this very read, so their meters run up once.
+        self._just_earned: frozenset[str] = frozenset()
 
         self._build_static()
         self.reload()
@@ -76,15 +101,30 @@ class AchievementsPage(BasePage):
         self.reload()
 
     def reload(self) -> None:
-        """Bring the ledger up to date, then redraw from it."""
-        result = self._services.xp.sync()
-        if result.changed:
+        """Bring the ledger and the collection up to date, then redraw.
+
+        Both are worked out from the records, so this is the whole update:
+        the sessions are counted, what they have earned is unlocked, and the
+        page prints the result.
+        """
+        day = today_date()
+        synced = self._services.xp.sync()
+        earned = self._services.achievements.review(today=day)
+        if synced.changed or earned.changed:
             self.data_changed.emit()
+
+        self._just_earned = frozenset(record.code for record in earned.unlocked)
         self._overview = self._services.xp.overview(
-            today=today_date(),
+            today=day,
             week_start=self._services.settings.week_start(),
         )
-        self._render(self._overview, reached=result.levels_reached)
+        self._collection = self._services.achievements.collection(self._collection_filter)
+        self._render_progress(
+            self._overview,
+            reached=synced.levels_reached + earned.levels_reached,
+            earned=earned.unlocked,
+        )
+        self._render_collection(self._collection)
 
     # -------------------------------------------------------------- scaffold
 
@@ -98,18 +138,47 @@ class AchievementsPage(BasePage):
                 parent=self,
             )
         )
+        sections = SegmentedControl(SECTION_CHOICES, current=self._section, parent=self)
+        sections.changed.connect(self._on_section)
+        chooser = hbox(spacing=10)
+        chooser.addWidget(sections)
+        chooser.addStretch(1)
+        self.add_layout(chooser)
+
         self._host = QFrame(self)
         vbox(self._host, margins=0, spacing=self._theme.metrics.section_gap)
         self.add_widget(self._host)
+
+        self._collection_host = QFrame(self)
+        vbox(self._collection_host, margins=0, spacing=self._theme.metrics.section_gap)
+        self.add_widget(self._collection_host)
+        self._collection_host.setVisible(False)
         self.add_stretch()
 
     @property
     def _host_box(self):
         return self._host.layout()
 
+    @property
+    def _collection_box(self):
+        return self._collection_host.layout()
+
+    def _on_section(self, key: str) -> None:
+        if key not in SECTIONS:  # pragma: no cover - the control offers no others
+            return
+        self._section = key
+        self._host.setVisible(key == PROGRESS)
+        self._collection_host.setVisible(key == COLLECTION)
+
     # --------------------------------------------------------------- drawing
 
-    def _render(self, overview: XPOverview, *, reached: tuple[int, ...] = ()) -> None:
+    def _render_progress(
+        self,
+        overview: XPOverview,
+        *,
+        reached: tuple[int, ...] = (),
+        earned: tuple = (),
+    ) -> None:
         clear_layout(self._host_box)
         self._meter = None
 
@@ -117,6 +186,8 @@ class AchievementsPage(BasePage):
             self._host_box.addWidget(self._nothing_earned_yet())
             return
 
+        if earned:
+            self._host_box.addWidget(self._just_earned_card(earned))
         if reached:
             self._host_box.addWidget(self._level_reached(max(reached)))
         self._host_box.addWidget(self._level_card(overview, animate=bool(reached)))
@@ -196,8 +267,10 @@ class AchievementsPage(BasePage):
 
         if animate:
             # The bar runs up only when a level was actually reached on this
-            # read. Every other redraw shows the figure straight away.
-            QTimer.singleShot(80, lambda: meter.animate_to(standing.fraction))
+            # read. Every other redraw shows the figure straight away. The
+            # meter is the timer's context, so a redraw that destroys it
+            # before the animation starts cancels it.
+            QTimer.singleShot(80, meter, lambda: meter.animate_to(standing.fraction))
         else:
             meter.set_fraction(standing.fraction)
         return card
@@ -327,6 +400,164 @@ class AchievementsPage(BasePage):
         )
         return card
 
+    # ------------------------------------------------------------ collection
+
+    def _render_collection(self, collection: Collection) -> None:
+        clear_layout(self._collection_box)
+
+        if collection.total == 0:  # pragma: no cover - the catalogue is in code
+            self._collection_box.addWidget(
+                EmptyState(
+                    "No achievements defined",
+                    "This build carries no achievement catalogue.",
+                    theme=self._theme,
+                    icon_name="achievements",
+                    parent=self._collection_host,
+                )
+            )
+            return
+
+        self._collection_box.addWidget(self._collection_summary(collection))
+        self._collection_box.addWidget(self._collection_filters(collection))
+        if not collection.cards:
+            self._collection_box.addWidget(
+                EmptyState(
+                    "Nothing on this shelf yet",
+                    "No achievement matches the filters above. Clear them to see "
+                    "the whole collection.",
+                    theme=self._theme,
+                    icon_name="filter",
+                    compact=True,
+                    action_text="Clear filters",
+                    on_action=self._on_clear_filters,
+                    parent=self._collection_host,
+                )
+            )
+            return
+
+        tiles = [
+            AchievementTile(
+                card,
+                self._theme,
+                animate=card.code in self._just_earned,
+                parent=self._collection_host,
+            )
+            for card in collection.cards
+        ]
+        self._collection_box.addWidget(
+            build_responsive_grid(
+                tiles,
+                columns=3,
+                min_item_width=_TILE_WIDTH,
+                gap=16,
+                parent=self._collection_host,
+            )
+        )
+
+    def _collection_summary(self, collection: Collection) -> Card:
+        card = Card(
+            "The collection",
+            collection.summary,
+            theme=self._theme,
+            icon_name="achievements",
+            parent=self._collection_host,
+        )
+        meter = ProgressMeter(self._theme, thickness=10, parent=card)
+        meter.set_fraction(collection.fraction)
+        card.add_widget(meter)
+        card.add_widget(
+            secondary(
+                _collection_caption(collection),
+                parent=card,
+                wrap=True,
+            )
+        )
+        card.add_widget(
+            caption(
+                "Every achievement unlocks itself from what you record. None of "
+                "them can be awarded by hand, and none rewards going without rest.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        return card
+
+    def _collection_filters(self, collection: Collection) -> QWidget:
+        """One chip per shelf, each carrying what it holds."""
+        row = FlowRow(parent=self._collection_host)
+        chips: list[QWidget] = []
+        for info, unlocked, total in collection.category_counts:
+            chip = FilterChip(
+                info.label,
+                value=info.key,
+                count=total,
+                parent=self._collection_host,
+            )
+            chip.setChecked(collection.filter.category == info.key)
+            chip.setToolTip(f"{unlocked} of {total} earned")
+            chip.clicked.connect(
+                lambda _checked=False, key=info.key: self._on_category(key)
+            )
+            chips.append(chip)
+
+        earned_only = FilterChip(
+            "Earned only",
+            value="earned",
+            count=collection.unlocked,
+            parent=self._collection_host,
+        )
+        earned_only.setChecked(collection.filter.unlocked_only)
+        earned_only.clicked.connect(self._on_earned_only)
+        chips.append(earned_only)
+
+        if collection.filter.is_narrowed:
+            clear = QPushButton("Clear", self._collection_host)
+            clear.setObjectName("GhostButton")
+            clear.clicked.connect(self._on_clear_filters)
+            chips.append(clear)
+
+        row.add_widgets(chips)
+        return row
+
+    def _on_category(self, key: str) -> None:
+        self._collection_filter = self._collection_filter.with_category(key)
+        self.reload()
+
+    def _on_earned_only(self, checked: bool) -> None:
+        self._collection_filter = self._collection_filter.with_unlocked_only(checked)
+        self.reload()
+
+    def _on_clear_filters(self) -> None:
+        self._collection_filter = self._collection_filter.cleared()
+        self.reload()
+
+    def _just_earned_card(self, earned: tuple) -> Card:
+        """The other piece of news: something was earned on this read."""
+        heading = (
+            f"{len(earned)} achievements earned"
+            if len(earned) > 1
+            else f"{earned[0].title} earned"
+        )
+        card = Card(
+            heading,
+            "From records you had already written down",
+            theme=self._theme,
+            icon_name="achievements",
+            variant="accent",
+            parent=self._host,
+        )
+        for record in earned:
+            card.add_widget(
+                InfoRow(
+                    record.title,
+                    meta=record.description,
+                    trailing=f"+{record.xp_reward} XP" if record.xp_reward else "",
+                    theme=self._theme,
+                    parent=card,
+                )
+            )
+        return card
+
     def _rule_row(self, rule: XPRule, earned: int, parent: QWidget) -> QFrame:
         """One rule, with its sentence wrapped rather than squeezing the page.
 
@@ -354,6 +585,22 @@ class AchievementsPage(BasePage):
 
 def _entry_meta(detail: str, when: str) -> str:
     return f"{detail} - {when}" if detail else when
+
+
+def _collection_caption(collection: Collection) -> str:
+    """One sentence about the shelf as a whole."""
+    if collection.nothing_unlocked:
+        return (
+            "Nothing earned yet. Each card below says what it takes and how far "
+            "your records have got."
+        )
+    remaining = collection.total - collection.unlocked
+    if not remaining:
+        return "Every achievement in the collection has been earned."
+    return (
+        f"{collection.unlocked} earned, {remaining} still to go. Each locked card "
+        "says what it takes."
+    )
 
 
 def _history_caption(overview: XPOverview) -> str:

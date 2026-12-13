@@ -116,11 +116,17 @@ class ProgressSummary:
 
     @property
     def is_empty(self) -> bool:
+        """True when the student has not put anything in yet.
+
+        The number of achievements that *exist* is not evidence of that: the
+        catalogue is part of the build, written on first start-up the same way
+        the activity types are. What counts is whether any has been earned.
+        """
         return (
             self.total_activities == 0
             and self.workouts_saved == 0
             and self.journal_entries == 0
-            and self.achievements_total == 0
+            and self.achievements_unlocked == 0
         )
 
     @property

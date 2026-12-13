@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pulse.data.context import DataContext
+from pulse.services.achievement_service import AchievementService
 from pulse.services.activity_service import ActivityService
 from pulse.services.dashboard_service import DashboardService
 from pulse.services.recommendation_service import RecommendationService
@@ -38,12 +39,14 @@ class Services:
     recommendations: RecommendationService
     search: SearchService
     xp: XPService
+    achievements: AchievementService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
         """Construct the full set against one open database."""
         prefs = settings or SettingsService(data)
         schedule = ScheduleService(data)
+        xp = XPService(data)
         return cls(
             data=data,
             settings=prefs,
@@ -55,5 +58,6 @@ class Services:
             treadmill=TreadmillService(data),
             recommendations=RecommendationService(data, schedule),
             search=SearchService(data),
-            xp=XPService(data),
+            xp=xp,
+            achievements=AchievementService(data, xp),
         )

@@ -40,6 +40,13 @@ class JournalRepository(BaseRepository):
         )
         return [JournalEntry.from_row(row) for row in rows]
 
+    def list_days(self) -> list[date]:
+        """Every day that carries an entry, oldest first, one date per day."""
+        rows = self.db.query_all(
+            f"SELECT DISTINCT entry_date FROM {self.table} ORDER BY entry_date"  # noqa: S608
+        )
+        return [date.fromisoformat(str(row["entry_date"])) for row in rows]
+
     def latest(self) -> JournalEntry | None:
         entries = self.list_recent(limit=1)
         return entries[0] if entries else None

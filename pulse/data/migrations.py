@@ -290,6 +290,27 @@ _ADD_XP_ENGINE: tuple[str, ...] = (
     """,
 )
 
+_ADD_ACHIEVEMENT_RULES: tuple[str, ...] = (
+    # An achievement already had a title, a description and the time it was
+    # unlocked. What it was missing was the rule that unlocks it, so the row
+    # could only ever be unlocked by hand. These columns are what let the
+    # collection unlock itself from the records.
+    #
+    # Which achievements exist is defined in code and written here on start-up,
+    # the same way the experience rules are: the database keeps what happened,
+    # not what the rules are this week.
+    "ALTER TABLE achievements ADD COLUMN rule TEXT",
+    "ALTER TABLE achievements ADD COLUMN target INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE achievements ADD COLUMN xp_reward INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE achievements ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
+    # The day the records say it was earned, which is not always the day Pulse
+    # noticed: a database recorded before the collection existed earned its
+    # achievements on the days it earned them. ``unlocked_at`` stays as the
+    # moment of noticing, so neither claim is lost.
+    "ALTER TABLE achievements ADD COLUMN achieved_on TEXT",
+    "CREATE INDEX IF NOT EXISTS idx_achievements_rule ON achievements (rule)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -316,6 +337,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=6,
         name="xp_ledger_and_level_milestones",
         statements=_ADD_XP_ENGINE,
+    ),
+    Migration(
+        version=7,
+        name="achievement_rules_and_rewards",
+        statements=_ADD_ACHIEVEMENT_RULES,
     ),
 )
 

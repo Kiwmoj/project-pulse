@@ -325,3 +325,31 @@ def test_a_database_recorded_before_the_ledger_upgrades_untouched(
         assert db.row_count("xp_events") == 0
     finally:
         db.close()
+
+
+def test_achievement_rules_arrive_without_disturbing_what_was_earned(
+    tmp_path: Path,
+) -> None:
+    """A row unlocked before the rules existed keeps its unlock."""
+    db = Database(tmp_path / "pre-rules.db")
+    db.connect()
+    try:
+        migrate(db, MIGRATIONS[:6])
+        db.execute(
+            "INSERT INTO achievements (code, title, description, category, unlocked_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("first_steps", "First Steps", "Log your first activity.", "movement",
+             "2026-03-11T08:00:00"),
+        )
+
+        assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
+
+        row = db.query_one("SELECT * FROM achievements WHERE code = 'first_steps'")
+        assert row is not None
+        assert row["unlocked_at"] == "2026-03-11T08:00:00"
+        assert row["rule"] is None
+        assert row["target"] == 1
+        assert row["xp_reward"] == 0
+        assert row["achieved_on"] is None
+    finally:
+        db.close()

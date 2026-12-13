@@ -20,6 +20,8 @@ from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
+from pulse.ui.pages.achievements_page import COLLECTION
+from pulse.ui.widgets.achievement_tile import AchievementTile
 from pulse.ui.theme.palette import THEMES
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import WrappingLabel
@@ -202,6 +204,26 @@ def test_no_label_collapses_to_nothing(shown_window, qt_app, page_key, width) ->
         if label.isVisible() and label.text() and label.height() == 0
     ]
     assert collapsed == []
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_the_collection_fits_the_window(populated_window, qt_app, width) -> None:
+    """The achievement grid is only reached by switching section, so the
+    sweep over every page never sees it. It reflows to fewer columns rather
+    than pushing the cards out of reach."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("achievements")
+    _settle(qt_app)
+
+    page = populated_window._pages["achievements"]  # noqa: SLF001
+    page._on_section(COLLECTION)  # noqa: SLF001
+    _settle(qt_app)
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+    tiles = [tile for tile in page.findChildren(AchievementTile) if tile.isVisible()]
+    assert tiles
+    assert all(tile.width() <= scroll.viewport().width() for tile in tiles)
 
 
 @pytest.mark.parametrize("width", TEST_WIDTHS)

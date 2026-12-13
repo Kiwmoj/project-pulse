@@ -13,17 +13,20 @@ from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.core.datetime_utils import today as today_date
 from pulse.data.context import DataContext
 from pulse.data.models import Activity, Workout
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
+from pulse.services.achievement_service import ACHIEVEMENTS
 from pulse.services.xp_service import HISTORY_DAYS, XP_RULES, XPService
 from pulse.ui.main_window import MainWindow
-from pulse.ui.pages.achievements_page import AchievementsPage
+from pulse.ui.pages.achievements_page import COLLECTION, PROGRESS, AchievementsPage
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.achievement_tile import AchievementTile
+from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.empty_state import EmptyState
 from pulse.ui.widgets.progress_meter import ProgressMeter
 from pulse.ui.widgets.spark_bars import SparkBars
@@ -261,3 +264,147 @@ def test_deleting_a_session_takes_its_experience_off_the_page(
 
     assert recorded.xp.total() < before
     assert str(recorded.xp.total()) in _text_of(page)
+
+
+# -------------------------------------------------------------- collection
+
+
+def _collection(window: MainWindow) -> AchievementsPage:
+    page = _page(window)
+    page._on_section(COLLECTION)  # noqa: SLF001
+    return page
+
+
+def _tiles(page: AchievementsPage) -> list[AchievementTile]:
+    return [tile for tile in page.findChildren(AchievementTile) if tile.isVisibleTo(page)]
+
+
+def test_the_collection_shows_a_card_for_every_achievement(
+    window: MainWindow,
+) -> None:
+    page = _collection(window)
+
+    assert len(_tiles(page)) == len(ACHIEVEMENTS)
+
+
+def test_opening_the_page_earns_what_the_records_already_deserve(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    """No button is pressed and nothing is awarded by hand."""
+    page = _collection(window)
+
+    earned = [tile for tile in _tiles(page) if tile.card.is_unlocked]
+    assert earned
+    assert recorded.achievements.count_unlocked() == len(earned)
+
+
+def test_a_locked_card_says_what_it_takes_rather_than_hiding_it(
+    window: MainWindow,
+) -> None:
+    page = _collection(window)
+
+    locked = next(tile for tile in _tiles(page) if not tile.card.is_unlocked)
+    words = _text_of(locked)
+    assert locked.card.description in words
+    assert locked.card.progress_display in words
+    assert " of " in locked.card.progress_display
+
+
+def test_an_earned_card_is_dated(window: MainWindow) -> None:
+    page = _collection(window)
+
+    earned = next(tile for tile in _tiles(page) if tile.card.is_unlocked)
+    assert "Earned" in _text_of(earned)
+    assert earned.meter.fraction == 1.0
+
+
+def test_the_summary_counts_what_has_been_earned(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    page = _collection(window)
+    unlocked = recorded.achievements.count_unlocked()
+
+    assert f"{unlocked} of {len(ACHIEVEMENTS)} earned" in _text_of(page)
+
+
+def test_a_shelf_chip_narrows_the_collection(window: MainWindow) -> None:
+    page = _collection(window)
+    chip = next(
+        c for c in page.findChildren(FilterChip) if c.value == "training"
+    )
+
+    chip.click()
+
+    assert {tile.card.category for tile in _tiles(page)} == {"training"}
+
+
+def test_earned_only_hides_what_is_still_to_come(window: MainWindow) -> None:
+    page = _collection(window)
+    chip = next(c for c in page.findChildren(FilterChip) if c.value == "earned")
+
+    chip.click()
+
+    assert _tiles(page)
+    assert all(tile.card.is_unlocked for tile in _tiles(page))
+
+
+def test_clearing_the_filters_brings_the_whole_collection_back(
+    window: MainWindow,
+) -> None:
+    page = _collection(window)
+    next(c for c in page.findChildren(FilterChip) if c.value == "training").click()
+    assert len(_tiles(page)) < len(ACHIEVEMENTS)
+
+    clear = next(
+        button
+        for button in page.findChildren(QPushButton)
+        if button.text() == "Clear" and button.isVisibleTo(page)
+    )
+    clear.click()
+
+    assert len(_tiles(page)) == len(ACHIEVEMENTS)
+
+
+def test_the_two_sections_are_shown_one_at_a_time(window: MainWindow) -> None:
+    page = _page(window)
+    assert page._host.isVisibleTo(page)  # noqa: SLF001
+    assert not page._collection_host.isVisibleTo(page)  # noqa: SLF001
+
+    page._on_section(COLLECTION)  # noqa: SLF001
+
+    assert not page._host.isVisibleTo(page)  # noqa: SLF001
+    assert page._collection_host.isVisibleTo(page)  # noqa: SLF001
+
+    page._on_section(PROGRESS)  # noqa: SLF001
+
+    assert page._host.isVisibleTo(page)  # noqa: SLF001
+
+
+def test_what_was_just_earned_is_announced_once(
+    qt_app, context: DataContext, settings: SettingsService
+) -> None:
+    """The news is shown on the visit that earned it, and not again after."""
+    seed_sessions(context)
+    windows = _window(qt_app, context, settings)
+    window = next(windows)
+    try:
+        page = _page(window)
+        assert "earned" in _text_of(page).lower()
+
+        window.navigate("command_center")
+        page = _page(window)
+
+        assert page._just_earned == frozenset()  # noqa: SLF001
+    finally:
+        for _ in windows:
+            pass
+
+
+def test_an_achievement_the_records_have_not_earned_is_not_unlocked(
+    window: MainWindow, recorded: DataContext
+) -> None:
+    page = _collection(window)
+
+    fifty = next(tile for tile in _tiles(page) if tile.card.code == "fifty_recorded")
+    assert not fifty.card.is_unlocked
+    assert fifty.card.current == recorded.activities.count()

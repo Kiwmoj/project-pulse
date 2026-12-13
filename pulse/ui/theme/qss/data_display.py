@@ -185,6 +185,22 @@ QSS = r'''
 #SetSummary { font-size: ${fs_caption}px; color: $text_secondary; }
 #CatalogueGroup { font-size: ${fs_caption}px; color: $text_muted; }
 
+/* =========================== achievements ========================= */
+#AchievementTile {
+    background-color: $surface_alt;
+    border: 1px solid $accent_border;
+    border-radius: ${radius_lg}px;
+}
+#AchievementTileLocked {
+    background-color: $surface_alt;
+    border: 1px dashed $border_strong;
+    border-radius: ${radius_lg}px;
+}
+#AchievementTileLocked:hover, #AchievementTile:hover {
+    background-color: $surface_hover;
+}
+#CollectionSummary { font-size: ${fs_body}px; font-weight: 600; color: $text_primary; }
+
 /* ============================= calendar =========================== */
 #CalendarHeader {
     background-color: $surface;

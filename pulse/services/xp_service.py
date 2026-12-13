@@ -434,7 +434,7 @@ class XPService:
                     revoked += 1
                     points_added -= points
 
-        reached = self._record_milestones()
+        reached = self.record_levels()
         result = SyncResult(
             awarded=awarded,
             revalued=revalued,
@@ -463,8 +463,12 @@ class XPService:
             )
         )
 
-    def _record_milestones(self) -> tuple[int, ...]:
+    def record_levels(self) -> tuple[int, ...]:
         """Date every level the ledger says has been reached, once each.
+
+        Public because experience can arrive from outside this service - an
+        unlocked achievement, a finished quest - and that can cross a level
+        too. Returns only the levels this call wrote down.
 
         Walking the ledger in order is what makes the date honest: a level
         reached three weeks ago is recorded against the day the total crossed
