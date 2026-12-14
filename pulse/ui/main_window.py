@@ -176,8 +176,16 @@ class MainWindow(QMainWindow):
             page.data_changed.connect(self._on_records_changed)
             return page
         if spec.key == "settings":
-            page = SettingsPage(spec, self._theme, self._settings, self._data, parent=self)
+            page = SettingsPage(
+                spec,
+                self._theme,
+                self._settings,
+                self._data,
+                backups=self._services.backups,
+                parent=self,
+            )
             page.preferences_changed.connect(self._on_preferences_changed)
+            page.data_restored.connect(self._on_data_restored)
             page.profile_changed.connect(self._refresh_dashboard)
             page.profile_changed.connect(self._refresh_profile)
             return page
@@ -279,6 +287,17 @@ class MainWindow(QMainWindow):
         dashboard = self._pages.get("command_center")
         if isinstance(dashboard, CommandCenterPage):
             dashboard.refresh()
+
+    def _on_data_restored(self) -> None:
+        """Every record was replaced, so every page has to read again."""
+        logger.info("Records were restored: re-reading every page")
+        self._refresh_dashboard()
+        for key, page in self._pages.items():
+            if key == "settings":
+                continue
+            reload_page = getattr(page, "reload", None)
+            if callable(reload_page):
+                reload_page()
 
     def _on_preferences_changed(self) -> None:
         self._dashboard.week_start = self._settings.week_start()

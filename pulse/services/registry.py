@@ -18,6 +18,8 @@ from pulse.services.exam_service import ExamService
 from pulse.services.analytics_service import AnalyticsService
 from pulse.services.journal_service import JournalService
 from pulse.services.journey_service import JourneyService
+from pulse.services.backup_service import BackupService
+from pulse.services.report_service import ReportService
 from pulse.services.quest_service import QuestService
 from pulse.services.recovery_service import RecoveryService
 from pulse.services.recommendation_service import RecommendationService
@@ -54,6 +56,8 @@ class Services:
     journal: JournalService
     analytics: AnalyticsService
     journey: JourneyService
+    reports: ReportService
+    backups: BackupService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
@@ -88,4 +92,6 @@ class Services:
             journal=JournalService(data),
             analytics=AnalyticsService(data, strength),
             journey=JourneyService(data, strength),
+            reports=ReportService(data),
+            backups=BackupService(data),
         )

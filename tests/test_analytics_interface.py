@@ -7,7 +7,7 @@ from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
 
 from pulse.core.datetime_utils import MONTH_NAMES, today as today_date
 from pulse.data.context import DataContext
@@ -19,10 +19,12 @@ from pulse.ui.pages.analytics_page import (
     JOURNEY,
     MOVEMENT,
     RECORDS,
+    REPORT,
     STUDY,
     TRAINING,
     AnalyticsPage,
 )
+from pulse.ui.export.report_pdf import report_html
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.charts.progression_line import ProgressionChart
 from pulse.ui.widgets.charts.trend_bars import TrendChart
@@ -337,3 +339,96 @@ def test_switching_to_months_redraws_from_the_database(
     assert page._overview is not None  # noqa: SLF001
     assert page._overview.grain == "month"  # noqa: SLF001
     assert len(page._overview.movement.points) == 12  # noqa: SLF001
+
+
+# ------------------------------------------------------------------ report
+
+
+def test_the_report_section_prints_the_week_from_the_records(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context, title="Morning run", duration_minutes=40)
+
+    words = _text_of(_page(window, REPORT))
+
+    assert "Week of" in words
+    assert "1 activity" in words
+    assert "Day by day" in words
+    assert "Your own highlights" in words
+
+
+def test_the_report_says_which_sections_hold_nothing(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context)
+
+    words = _text_of(_page(window, REPORT))
+
+    assert "No quests were completed this week." in words
+    assert "Pulse does not write a highlight for you." in words
+
+
+def test_the_report_says_the_week_is_not_over_yet(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context)
+
+    assert "This week is not over" in _text_of(_page(window, REPORT))
+
+
+def test_the_report_exports_the_week_the_page_is_showing(
+    window: MainWindow, context: DataContext, tmp_path, monkeypatch
+) -> None:
+    _activity(context, title="Morning run")
+    page = _page(window, REPORT)
+    target = tmp_path / "week.csv"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), "")
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+
+    page._export_csv()  # noqa: SLF001
+
+    text = target.read_text(encoding="utf-8")
+    assert "PULSE weekly report" in text
+    assert "Activity,Activities completed,1," in text
+
+
+def test_the_report_exports_a_pdf_that_is_a_pdf(
+    window: MainWindow, context: DataContext, tmp_path, monkeypatch
+) -> None:
+    _activity(context)
+    page = _page(window, REPORT)
+    target = tmp_path / "week.pdf"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), "")
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+
+    page._export_pdf()  # noqa: SLF001
+
+    assert target.read_bytes()[:5] == b"%PDF-"
+
+
+def test_cancelling_the_save_dialog_writes_nothing(
+    window: MainWindow, context: DataContext, tmp_path, monkeypatch
+) -> None:
+    _activity(context)
+    page = _page(window, REPORT)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: ("", ""))
+
+    page._export_csv()  # noqa: SLF001
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_pdf_repeats_what_the_page_says_and_claims_nothing_more(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context, title="Morning run")
+    page = _page(window, REPORT)
+
+    html = report_html(page._report)  # noqa: SLF001
+
+    assert "Morning run" in html
+    assert "Every figure is a count of what was recorded; nothing is estimated." in html

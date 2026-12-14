@@ -12,7 +12,14 @@ from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+)
 
 from pulse.data.context import DataContext
 from pulse.data.demo_data import _ACTIVITY_PLAN, _SEED_WEEKS, _TIMETABLE
@@ -338,3 +345,162 @@ def test_a_heavy_check_in_makes_the_dashboard_offer_rest_and_nothing_else(
     words = _dashboard_text(page)
     assert "Rest" in words
     assert "You said today is a heavy one" in words
+
+
+# ------------------------------------------------------------- data control
+
+
+def _settings_page(window: MainWindow) -> SettingsPage:
+    window.navigate("settings")
+    page = window._pages["settings"]  # noqa: SLF001
+    assert isinstance(page, SettingsPage)
+    return page
+
+
+def _record(context: DataContext, title: str = "Evening run") -> Activity:
+    return context.activities.add(
+        Activity(
+            title=title,
+            activity_type="run",
+            occurred_on=date(2026, 3, 11),
+            duration_minutes=40,
+        )
+    )
+
+
+def test_a_backup_is_written_where_the_student_chose(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    target = tmp_path / "my-backup.json"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), "")
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+
+    page._save_backup()  # noqa: SLF001
+
+    assert target.exists()
+    assert "Evening run" in target.read_text(encoding="utf-8")
+    assert "Backup written to" in page._data_status.text()  # noqa: SLF001
+
+
+def test_cancelling_the_backup_dialog_writes_nothing(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: ("", ""))
+
+    page._save_backup()  # noqa: SLF001
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_restore_asks_first_and_does_nothing_when_the_answer_is_no(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context, "In the backup")
+    page = _settings_page(window)
+    target = tmp_path / "backup.json"
+    page._backups.write_backup(target)  # noqa: SLF001
+    context.activities.delete(1)
+    _record(context, "Added afterwards")
+
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(target), "")
+    )
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No
+    )
+
+    page._restore_backup()  # noqa: SLF001
+
+    titles = [item.title for item in context.activities.list_recent(limit=5)]
+    assert titles == ["Added afterwards"]
+    assert page._data_status.text() == "Nothing was restored."  # noqa: SLF001
+
+
+def test_a_restore_puts_the_records_back_and_tells_every_page(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context, "In the backup")
+    page = _settings_page(window)
+    target = tmp_path / "backup.json"
+    page._backups.write_backup(target)  # noqa: SLF001
+    context.activities.delete(1)
+
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(target), "")
+    )
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+    heard: list[int] = []
+    page.data_restored.connect(lambda: heard.append(1))
+
+    page._restore_backup()  # noqa: SLF001
+
+    titles = [item.title for item in context.activities.list_recent(limit=5)]
+    assert titles == ["In the backup"]
+    assert heard == [1]
+    assert "restored" in page._data_status.text()  # noqa: SLF001
+    dashboard = window._pages["command_center"]  # noqa: SLF001
+    assert dashboard.snapshot is not None
+
+
+def test_a_file_that_is_not_a_backup_is_refused_in_words(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    note = tmp_path / "notes.txt"
+    note.write_text("not a backup", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(note), "")
+    )
+    warned: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _self, _title, text, *a, **k: warned.append(text)
+    )
+
+    page._restore_backup()  # noqa: SLF001
+
+    assert warned and "not a Pulse backup" in warned[0]
+    assert context.activities.list_recent(limit=5)
+
+
+def test_a_table_exports_as_csv_where_the_student_chose(
+    window: MainWindow, context: DataContext, tmp_path: Path, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    page._fill_tables()  # noqa: SLF001
+    index = page._table_combo.findData("activities")  # noqa: SLF001
+    assert index >= 0
+    page._table_combo.setCurrentIndex(index)  # noqa: SLF001
+    target = tmp_path / "activities.csv"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), "")
+    )
+
+    page._export_table()  # noqa: SLF001
+
+    rows = target.read_text(encoding="utf-8").splitlines()
+    assert rows[0].startswith("id,title,activity_type")
+    assert "Evening run" in rows[1]
+    assert "1 row written" in page._data_status.text()  # noqa: SLF001
+
+
+def test_the_data_card_says_what_a_backup_is_before_anything_is_clicked(
+    window: MainWindow,
+) -> None:
+    page = _settings_page(window)
+    words = "\n".join(
+        label.text() for label in page.findChildren(QLabel) if label.isVisibleTo(page)
+    )
+
+    assert "plain JSON file written where you choose" in words
+    assert "never leaves this computer" in words

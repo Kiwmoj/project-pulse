@@ -324,6 +324,33 @@ movement. A movement logged without weights reports its sets rather than
 printing 0 kg. Nothing here ranks one student against another, and a record is
 reported as something that happened on a day — not as a bar to clear again.
 
+**Report** is the week, assembled rather than calculated: activities
+completed, total duration, what was chosen most, a day-by-day table that
+prints the blank days too, study sessions, quests completed, achievements
+earned, and the student's own journal highlights. A section with nothing in it
+says so; Pulse never writes a highlight for you. Any week can be exported as
+CSV or as a PDF rendered by Qt itself — both say exactly what the screen says,
+and both are written where you choose.
+
+### Your data
+
+Settings carries the data controls, and they follow three rules.
+
+Nothing is written anywhere you did not choose: a backup is a plain JSON file
+holding every record in the database, readable by you, and it never leaves the
+computer.
+
+Nothing is replaced without a copy of what was there: restoring writes a
+safety backup of the current records first and names the file afterwards, and
+the whole restore runs in one transaction — if any part fails the database is
+left exactly as it was.
+
+Nothing is dropped in silence: a file that is not a Pulse backup is refused
+with the reason, a backup from a newer build is refused rather than half read,
+and a table or column the file holds that this build does not is named in the
+confirmation before you agree to anything. Any table can also be exported as
+CSV, exactly as its rows are stored.
+
 ### Journal
 The one place in Pulse where the records are prose rather than numbers, and
 the rules follow from that: **nothing is ever written on the student's
@@ -544,6 +571,8 @@ pulse/
 │   ├── journal_service.py      entries, tags, milestones and finding them again
 │   ├── analytics_service.py    the trends, distribution and progressions charted
 │   ├── journey_service.py      the chronological record, and personal bests
+│   ├── report_service.py       the weekly report, and its CSV
+│   ├── backup_service.py       JSON backup, safe restore, CSV export
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -575,7 +604,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-903 tests, all passing, covering:
+959 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -606,6 +635,8 @@ python -m pytest
 | The week engine: each rule, the exclusive rest day, the quiet volume rules, nothing over a lesson or an exam | `test_week_engine.py` |
 | Analytics: empty periods kept, window edges, distribution and frequency, milestone sources | `test_analytics_service.py` |
 | Journey: provenance of every entry, category and date filtering, records with no ranking | `test_journey_service.py` |
+| Weekly report: week boundaries, empty sections saying so, the CSV of an empty week | `test_report_service.py` |
+| Backup and restore: the safety copy, refusals, losses named, a failed restore rolling back | `test_backup_service.py` |
 | Analytics page: each section, the empty states, the grain switch, clicking a period | `test_analytics_interface.py` |
 | Journal: tag tidying, tag-exact filtering, edits that keep the date, deletes that take the tags | `test_journal_service.py` |
 | Journal page: writing, editing, milestones, the delete confirmation, every filter | `test_journal_interface.py` |

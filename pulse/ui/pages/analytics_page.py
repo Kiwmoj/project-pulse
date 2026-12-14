@@ -8,12 +8,21 @@ says so in words instead of showing an empty axis.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
 
 from pulse.core.datetime_utils import format_duration
+from pulse.core.errors import PulseError
 from pulse.core.logging_setup import get_logger
 from pulse.services.analytics_service import (
     DEFAULT_WINDOW_DAYS,
@@ -32,10 +41,12 @@ from pulse.services.journey_service import (
     PersonalRecord,
 )
 from pulse.services.registry import Services
+from pulse.services.report_service import WeeklyReport
 from pulse.services.treadmill_service import TrendSeries
 from pulse.ui.navigation import PageSpec
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.export import write_report_pdf, write_text
 from pulse.ui.widgets.card import Card
 from pulse.ui.widgets.charts.progression_line import ProgressionChart, progression_caption
 from pulse.ui.widgets.charts.trend_bars import TrendChart, series_caption
@@ -59,12 +70,14 @@ TRAINING: Final[str] = "training"
 STUDY: Final[str] = "study"
 JOURNEY: Final[str] = "journey"
 RECORDS: Final[str] = "records"
+REPORT: Final[str] = "report"
 SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Movement", MOVEMENT),
     ("Training", TRAINING),
     ("Study", STUDY),
     ("Journey", JOURNEY),
     ("Records", RECORDS),
+    ("Report", REPORT),
 )
 SECTIONS: Final[frozenset[str]] = frozenset(key for _label, key in SECTION_CHOICES)
 
@@ -91,6 +104,8 @@ class AnalyticsPage(BasePage):
         self._section = MOVEMENT
         self._grain = WEEKS
         self._journey: JourneyOverview | None = None
+        self._report: WeeklyReport | None = None
+        self._weeks_back = 0
         self._kinds: set[str] = set()
         self._period = ALL_TIME
 
@@ -107,6 +122,8 @@ class AnalyticsPage(BasePage):
         self._journey = self._services.journey.overview(
             kinds=self._kinds or None, period=self._period
         )
+        self._report = self._services.reports.build(weeks_back=self._weeks_back)
+        self._fill_weeks()
         self._render(self._overview)
 
     # -------------------------------------------------------------- scaffold
@@ -136,7 +153,10 @@ class AnalyticsPage(BasePage):
         )
         self._periods.changed.connect(self._on_period)
         self._periods.setVisible(False)
-        controls.add_widgets([self._sections, self._grains, self._periods])
+        self._weeks = QComboBox(self)
+        self._weeks.setVisible(False)
+        self._weeks.currentIndexChanged.connect(self._on_week)
+        controls.add_widgets([self._sections, self._grains, self._periods, self._weeks])
         self.add_widget(controls)
 
         self._host = QFrame(self)
@@ -155,11 +175,31 @@ class AnalyticsPage(BasePage):
         # The grain only applies to the charted sections.
         self._grains.setVisible(key in {MOVEMENT, TRAINING, STUDY})
         self._periods.setVisible(key == JOURNEY)
+        self._weeks.setVisible(key == REPORT)
         if self._overview is not None:
             self._render(self._overview)
 
     def _on_grain(self, key: str) -> None:
         self._grain = key
+        self.reload()
+
+    def _fill_weeks(self) -> None:
+        """Keep the week picker in step without firing a reload."""
+        choices = self._services.reports.recent_weeks()
+        if [self._weeks.itemText(i) for i in range(self._weeks.count())] == [
+            label for label, _key in choices
+        ]:
+            return
+        self._weeks.blockSignals(True)
+        self._weeks.clear()
+        for label, key in choices:
+            self._weeks.addItem(label, key)
+        self._weeks.setCurrentIndex(min(self._weeks_back, self._weeks.count() - 1))
+        self._weeks.blockSignals(False)
+
+    def _on_week(self, index: int) -> None:
+        key = self._weeks.itemData(index)
+        self._weeks_back = int(key) if key is not None else 0
         self.reload()
 
     def _on_period(self, key: str) -> None:
@@ -210,8 +250,10 @@ class AnalyticsPage(BasePage):
             self._render_study(overview)
         elif self._section == JOURNEY:
             self._render_journey()
-        else:
+        elif self._section == RECORDS:
             self._render_records()
+        else:
+            self._render_report()
 
     # ------------------------------------------------------------- movement
 
@@ -591,6 +633,117 @@ class AnalyticsPage(BasePage):
             icon_name="sparkle",
             parent=self._host,
         )
+
+    # --------------------------------------------------------------- report
+
+    def _render_report(self) -> None:
+        report = self._report
+        if report is None:
+            return
+
+        summary = Card(
+            report.title,
+            report.range_label,
+            theme=self._theme,
+            icon_name="clipboard-check",
+            parent=self._host,
+        )
+        summary.add_widget(secondary(report.summary, parent=summary, wrap=True))
+        if report.part_week_note:
+            summary.add_widget(caption(report.part_week_note, parent=summary, wrap=True))
+        summary.add_widget(
+            caption(
+                "Everything below is counted from your records. A section "
+                "with nothing in it says so rather than being left out.",
+                parent=summary,
+                wrap=True,
+            )
+        )
+
+        buttons = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=summary)
+        csv_button = QPushButton("Export as CSV", summary)
+        csv_button.setObjectName("GhostButton")
+        csv_button.clicked.connect(self._export_csv)
+        pdf_button = QPushButton("Export as PDF", summary)
+        pdf_button.setObjectName("GhostButton")
+        pdf_button.clicked.connect(self._export_pdf)
+        buttons.add_widgets([csv_button, pdf_button])
+        summary.add_widget(buttons)
+        self._box.addWidget(summary)
+
+        for section in report.sections:
+            card = Card(
+                section.title,
+                theme=self._theme,
+                icon_name="list",
+                parent=self._host,
+            )
+            if section.is_empty:
+                card.add_widget(secondary(section.empty_note, parent=card, wrap=True))
+            else:
+                for line in section.lines:
+                    card.add_widget(
+                        InfoRow(
+                            line.label,
+                            meta=line.detail or None,
+                            trailing=line.value,
+                            theme=self._theme,
+                            icon_name="dot-grid",
+                            parent=card,
+                        )
+                    )
+            self._box.addWidget(card)
+
+    # --------------------------------------------------------------- export
+
+    def _export_csv(self) -> None:
+        report = self._report
+        if report is None:
+            return
+        path = self._ask_where(f"pulse-week-{report.start.isoformat()}.csv", "CSV (*.csv)")
+        if path is None:
+            return
+        try:
+            written = write_text(path, self._services.reports.to_csv(report))
+        except PulseError as error:
+            self._say_it_failed(str(error))
+            return
+        self._say_where(written)
+
+    def _export_pdf(self) -> None:
+        report = self._report
+        if report is None:
+            return
+        path = self._ask_where(f"pulse-week-{report.start.isoformat()}.pdf", "PDF (*.pdf)")
+        if path is None:
+            return
+        try:
+            written = write_report_pdf(report, path)
+        except PulseError as error:
+            self._say_it_failed(str(error))
+            return
+        self._say_where(written)
+
+    def _ask_where(self, suggested: str, filters: str) -> str | None:
+        """Let the student choose where the file goes. Nothing is written
+        anywhere they did not pick."""
+        start = str(Path.home() / "Documents" / suggested)
+        chosen, _filter = QFileDialog.getSaveFileName(
+            self, "Save the report", start, filters
+        )
+        return chosen or None
+
+    def _say_where(self, path: Path) -> None:
+        QMessageBox.information(
+            self,
+            "Report saved",
+            f"The report was written to:\n{path}",
+        )
+
+    def _say_it_failed(self, message: str) -> None:
+        # The error is shown, not swallowed: a report the student thinks they
+        # have and does not is worse than one that failed out loud.
+        QMessageBox.warning(self, "The report was not written", message)
 
     # --------------------------------------------------------------- pieces
 
