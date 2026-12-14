@@ -3,13 +3,12 @@
 **Fitness, movement and productivity for students — on the Windows desktop.**
 
 This build carries the application shell and design system, the local
-database, and eight working modules: the **Command Center** dashboard, the
+database, and nine working modules: the **Command Center** dashboard, the
 **Activity** feed, **My Schedule**, the weekly calendar, **Training**, the plan
 library, **Study**, a focus timer alongside exams and the days they fall on,
 **Recovery**, the daily check-in, **Achievements**, the experience, levels,
-achievement collection and personal quests, and **Journal**, the written
-record. Analytics is scheduled for the next slice and is represented here by
-an honest empty state rather than placeholder controls.
+achievement collection and personal quests, **Journal**, the written record,
+and **Analytics**, the patterns across weeks and months.
 
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
@@ -289,6 +288,29 @@ No suggestion is ever placed over a lesson or an examination: a window that
 would overlap one is dropped rather than moved, because moving it would mean
 guessing at a day only the student can see.
 
+### Analytics
+Four sections — Movement, Training, Study and Journey — over 12 weeks or 12
+months, drawn with PyQtGraph from stored rows. Three rules shape the whole
+page:
+
+- **Every number is counted, never estimated.** A week with nothing in it
+  draws as an empty slot rather than being skipped, so a quiet fortnight
+  cannot be mistaken for a short one. Nothing is interpolated to make a line
+  continuous.
+- **Nothing is compared with anybody else.** No percentile, no rank, no
+  "average student". The only comparison is with the student's own earlier
+  weeks, and the page says which weeks those are.
+- **A chart with nothing behind it is not drawn.** Each section with no
+  records says so in words instead of showing an empty axis.
+
+Movement carries the trend, four counted figures, the share of recorded
+minutes by type (a type never recorded does not appear as a zero slice) and
+frequency by weekday. Training carries session history and a progression line
+per movement, naming when no weights were logged. Study charts focus time and
+says in writing that it earns nothing — no study streak, no points, no target
+to fall behind. Journey lists milestones from three sources, each entry dated
+from the record that produced it and naming which record that was.
+
 ### Journal
 The one place in Pulse where the records are prose rather than numbers, and
 the rules follow from that: **nothing is ever written on the student's
@@ -507,6 +529,7 @@ pulse/
 │   ├── exam_service.py         exams, deadlines, revision and the heavy days
 │   ├── recovery_service.py     the daily check-in, read back without a score
 │   ├── journal_service.py      entries, tags, milestones and finding them again
+│   ├── analytics_service.py    the trends, distribution and progressions charted
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -538,7 +561,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-795 tests, all passing, covering:
+865 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -567,6 +590,8 @@ python -m pytest
 | Exams: countdowns, revision windows, targets the student set, heavy days, the timetable left untouched | `test_exam_service.py` |
 | Check-ins: storing, correcting, clearing an answer, no combined score, no instruction to push through | `test_recovery_service.py` |
 | The week engine: each rule, the exclusive rest day, the quiet volume rules, nothing over a lesson or an exam | `test_week_engine.py` |
+| Analytics: empty periods kept, window edges, distribution and frequency, milestone sources | `test_analytics_service.py` |
+| Analytics page: each section, the empty states, the grain switch, clicking a period | `test_analytics_interface.py` |
 | Journal: tag tidying, tag-exact filtering, edits that keep the date, deletes that take the tags | `test_journal_service.py` |
 | Journal page: writing, editing, milestones, the delete confirmation, every filter | `test_journal_interface.py` |
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |

@@ -108,6 +108,7 @@ def test_implemented_pages_carry_no_phase_tag() -> None:
         "study",
         "recovery",
         "journal",
+        "analytics",
         "achievements",
         "settings",
     }

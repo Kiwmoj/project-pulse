@@ -209,6 +209,24 @@ def test_no_label_collapses_to_nothing(shown_window, qt_app, page_key, width) ->
 
 
 @pytest.mark.parametrize("width", TEST_WIDTHS)
+@pytest.mark.parametrize("section", ["movement", "training", "study", "journey"])
+def test_every_analytics_section_fits_the_window(
+    populated_window, qt_app, width, section
+) -> None:
+    """Four sections, two grain buttons and a chart in each."""
+    populated_window.resize(width, 760)
+    populated_window.navigate("analytics")
+    _settle(qt_app)
+
+    page = populated_window._pages["analytics"]  # noqa: SLF001
+    page._on_section(section)  # noqa: SLF001
+    _settle(qt_app)
+
+    scroll = page._scroll  # noqa: SLF001
+    assert scroll.widget().width() <= scroll.viewport().width()
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
 def test_the_exams_section_fits_the_window(populated_window, qt_app, width) -> None:
     """Exam cards carry four buttons and a countdown badge."""
     populated_window.resize(width, 760)

@@ -88,18 +88,8 @@ NAV_PAGES: Final[tuple[PageSpec, ...]] = (
         key="analytics",
         label="Analytics",
         title="Analytics",
-        subtitle="Patterns across weeks and months",
+        subtitle="Patterns across weeks and months, from your own records",
         icon="analytics",
-        summary=(
-            "Analytics will chart your movement, sleep-adjacent recovery and "
-            "study load so you can see patterns rather than single days."
-        ),
-        planned=(
-            "Interactive trend charts over weeks and months",
-            "Load, recovery and consistency breakdowns",
-            "Correlation between study blocks and activity",
-        ),
-        phase="Phase 6",
     ),
     PageSpec(
         key="journal",

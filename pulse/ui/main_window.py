@@ -32,6 +32,7 @@ from pulse.ui.pages.achievements_page import AchievementsPage
 from pulse.ui.pages.activity_page import ActivityPage
 from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
+from pulse.ui.pages.analytics_page import AnalyticsPage
 from pulse.ui.pages.journal_page import JournalPage
 from pulse.ui.pages.recovery_page import RecoveryPage
 from pulse.ui.pages.schedule_page import SchedulePage
@@ -157,6 +158,10 @@ class MainWindow(QMainWindow):
         if spec.key == "study":
             page = StudyPage(spec, self._theme, self._services, parent=self)
             page.data_changed.connect(self._on_records_changed)
+            return page
+        if spec.key == "analytics":
+            page = AnalyticsPage(spec, self._theme, self._services, parent=self)
+            page.day_selected.connect(self._open_day)
             return page
         if spec.key == "journal":
             page = JournalPage(spec, self._theme, self._services, parent=self)
