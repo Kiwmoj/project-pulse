@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The manifest of the packaged (MSIX) build of PULSE.
+
+  ``tools/build_msix.py`` fills in the four values in braces and writes the
+  result next to the application. Three of them come from Partner Center
+  once the name has been reserved there - they are what tie this package to
+  that listing - and the fourth is the version in pulse/config/constants.py.
+
+  Pulse asks for one capability, runFullTrust, which is what every packaged
+  desktop application declares. It wants no internet, no location, no
+  microphone, no documents library: it reads and writes one database inside
+  its own folder, and that needs no capability at all.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="{identity_name}"
+    Publisher="{publisher}"
+    Version="{version}"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>{display_name}</DisplayName>
+    <PublisherDisplayName>{publisher_display_name}</PublisherDisplayName>
+    <Logo>assets\StoreLogo.png</Logo>
+    <Description>{description}</Description>
+  </Properties>
+
+  <Dependencies>
+    <!-- Windows 10 version 1809, the oldest release still serviced when
+         this was written, and the first with a dependable MSIX runtime. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0"
+                        MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-GB" />
+  </Resources>
+
+  <Applications>
+    <Application Id="PULSE"
+                 Executable="PULSE\PULSE.exe"
+                 EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="{display_name}"
+        Description="{description}"
+        BackgroundColor="transparent"
+        Square150x150Logo="assets\Square150x150Logo.png"
+        Square44x44Logo="assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="assets\Wide310x150Logo.png"
+          Square71x71Logo="assets\Square71x71Logo.png"
+          Square310x310Logo="assets\Square310x310Logo.png"
+          ShortName="{short_name}">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="assets\Square310x310Logo.png" BackgroundColor="#0B1018" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

@@ -129,7 +129,9 @@ class HeaderBar(QFrame):
 
         self._minimise = WindowButton("minimise", theme, tooltip="Minimise", parent=self)
         self._maximise = WindowButton("maximise", theme, tooltip="Maximise", parent=self)
-        self._close = WindowButton("close", theme, close=True, tooltip="Close", parent=self)
+        self._close = WindowButton(
+            "close", theme, close=True, tooltip="Close Pulse (Ctrl+Q)", parent=self
+        )
 
         self._minimise.clicked.connect(self.minimise_requested.emit)
         self._maximise.clicked.connect(self.maximise_toggled.emit)

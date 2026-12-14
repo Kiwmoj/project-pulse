@@ -130,12 +130,30 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self._frame)
 
     def _build_pages(self) -> None:
-        for spec in NAV_PAGES:
-            page = self._create_page(spec)
-            page.navigate_requested.connect(self.navigate)
-            self._pages[spec.key] = page
-            self._fades[spec.key] = PageFade(page)
-            self._stack.addWidget(page)
+        """Build the page the window opens on, and nothing else yet.
+
+        Every page reads the database and builds its widgets when it is
+        created, so building all ten up front made start-up the sum of the
+        whole application - several seconds once a student has a few years
+        of records. Each page is now built the first time it is opened, so
+        the window appears at once and the cost lands where the student
+        asked for it.
+        """
+        self.page(NAV_PAGES[0].key)
+
+    def page(self, key: str) -> BasePage:
+        """The page for ``key``, building it the first time it is asked for."""
+        existing = self._pages.get(key)
+        if existing is not None:
+            return existing
+        spec = page_for_key(key)
+        page = self._create_page(spec)
+        page.navigate_requested.connect(self.navigate)
+        self._pages[spec.key] = page
+        self._fades[spec.key] = PageFade(page)
+        self._stack.addWidget(page)
+        logger.debug("Built the %s page", spec.key)
+        return page
 
     def _create_page(self, spec: PageSpec) -> BasePage:
         if spec.key == "command_center":
@@ -192,7 +210,7 @@ class MainWindow(QMainWindow):
         return ModulePage(spec, self._theme, parent=self)
 
     def _install_shortcuts(self) -> None:
-        """Ctrl+1..8 select a page; F5 reloads the current one."""
+        """Ctrl+1..9 select a page, F5 reloads it, Ctrl+Q or Ctrl+W quits."""
         for index, spec in enumerate(NAV_PAGES, start=1):
             if index > 9:
                 break
@@ -202,8 +220,12 @@ class MainWindow(QMainWindow):
         reload_shortcut = QShortcut(QKeySequence("F5"), self)
         reload_shortcut.activated.connect(self._reload_current_page)
 
-        close_shortcut = QShortcut(QKeySequence("Ctrl+W"), self)
-        close_shortcut.activated.connect(self.close)
+        # Three ways out, because a frameless window hides the one Windows
+        # usually provides: the X in the corner, the shortcut every desktop
+        # application uses, and Alt+F4, which Qt handles for us.
+        for sequence in ("Ctrl+Q", "Ctrl+W"):
+            quit_shortcut = QShortcut(QKeySequence(sequence), self)
+            quit_shortcut.activated.connect(self.close)
 
         search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         search_shortcut.activated.connect(self._header.focus_search)
@@ -213,10 +235,7 @@ class MainWindow(QMainWindow):
     def navigate(self, page_key: str, *, remember: bool = True) -> None:
         """Show the page for ``page_key``, or the Command Center if unknown."""
         spec = page_for_key(page_key)
-        page = self._pages.get(spec.key)
-        if page is None:  # pragma: no cover - every spec gets a page
-            logger.error("No page built for %s", spec.key)
-            return
+        page = self.page(spec.key)
 
         previous = self._pages.get(self._current_key)
         if previous is not None and previous is not page:
@@ -244,14 +263,16 @@ class MainWindow(QMainWindow):
 
     def _record_activity(self, suggestion: object = None) -> None:
         """Open the activity form, from wherever it was asked for."""
-        page = self._pages.get("activity")
+        # Built on demand: the dashboard can ask for this before the feed
+        # has ever been opened.
+        page = self.page("activity")
         if isinstance(page, ActivityPage):
             page.open_record_dialog(suggestion)
 
     def _open_day(self, day: object) -> None:
         """Show one day in the activity feed (a chart bar was clicked)."""
         self.navigate("activity")
-        page = self._pages.get("activity")
+        page = self.page("activity")
         if isinstance(page, ActivityPage) and isinstance(day, date):
             page.show_day(day)
 

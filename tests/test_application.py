@@ -12,6 +12,7 @@ from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -26,6 +27,7 @@ from pulse.data.demo_data import _ACTIVITY_PLAN, _SEED_WEEKS, _TIMETABLE
 from pulse.data.migrations import TARGET_SCHEMA_VERSION
 from pulse.data.models import Activity
 from pulse.main import main
+from pulse.services.backup_service import BackupService
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
@@ -53,6 +55,22 @@ def _destroy(window: MainWindow, qt_app) -> None:
     qt_app.processEvents()
 
 
+@pytest.fixture(autouse=True)
+def safety_copies_stay_in_the_sandbox(tmp_path: Path, monkeypatch) -> None:
+    """Write the copies a restore or a deletion makes under ``tmp_path``.
+
+    These tests run against a database held in memory, which has no folder
+    of its own, and a test must never write somebody's records into their
+    real documents folder.
+    """
+    original = BackupService.write_safety_copy
+
+    def _into_the_sandbox(self, folder: Path | None = None, **kwargs):
+        return original(self, folder or tmp_path / "safety", **kwargs)
+
+    monkeypatch.setattr(BackupService, "write_safety_copy", _into_the_sandbox)
+
+
 @pytest.fixture
 def window(
     qt_app, context: DataContext, settings: SettingsService
@@ -67,10 +85,21 @@ def window(
 # ------------------------------------------------------------------- the shell
 
 
-def test_window_builds_every_page(window: MainWindow) -> None:
-    assert set(window._pages) == {page.key for page in NAV_PAGES}  # noqa: SLF001
+def test_the_window_opens_on_one_page_and_builds_the_rest_when_asked(
+    window: MainWindow,
+) -> None:
+    """Start-up builds the page it opens on; the others wait to be asked for.
+
+    Building ten pages of a long history takes seconds, and a student only
+    ever looks at one of them first.
+    """
+    assert set(window._pages) == {"command_center"}  # noqa: SLF001
     assert window.current_page_key == "command_center"
     assert window.minimumWidth() >= 1024
+
+    for spec in NAV_PAGES:
+        assert window.page(spec.key) is not None
+    assert set(window._pages) == {page.key for page in NAV_PAGES}  # noqa: SLF001
 
 
 def test_navigation_updates_the_shell(window: MainWindow) -> None:
@@ -148,7 +177,7 @@ def test_dashboard_picks_up_new_records(window: MainWindow, context: DataContext
 
 def test_module_pages_offer_only_a_real_action(window: MainWindow) -> None:
     for spec in NAV_PAGES:
-        page = window._pages[spec.key]  # noqa: SLF001
+        page = window.page(spec.key)
         if not isinstance(page, ModulePage):
             continue
         buttons = page.findChildren(QPushButton)
@@ -504,3 +533,109 @@ def test_the_data_card_says_what_a_backup_is_before_anything_is_clicked(
 
     assert "plain JSON file written where you choose" in words
     assert "never leaves this computer" in words
+
+
+# ------------------------------------------------------- deleting your data
+
+
+def test_deleting_records_asks_first_and_does_nothing_if_refused(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    monkeypatch.setattr(
+        "pulse.ui.pages.settings_page.confirm", lambda *args, **kwargs: False
+    )
+
+    page._delete_data("records")  # noqa: SLF001
+
+    assert context.db.row_count("activities") == 1
+    assert "Nothing was deleted" in page._data_status.text()  # noqa: SLF001
+
+
+def test_the_question_says_how_much_goes_and_how_to_get_it_back(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    asked: dict[str, str] = {}
+
+    def _capture(theme, *, title: str, question: str, **kwargs) -> bool:
+        asked["title"] = title
+        asked["question"] = question
+        return False
+
+    monkeypatch.setattr("pulse.ui.pages.settings_page.confirm", _capture)
+    page._delete_data("records")  # noqa: SLF001
+
+    assert "record" in asked["question"]
+    assert "backup of all of it is written first" in asked["question"]
+    assert "Restore from a backup" in asked["question"]
+
+
+def test_deleting_records_writes_a_copy_and_empties_the_pages(
+    window: MainWindow, context: DataContext, monkeypatch
+) -> None:
+    _record(context)
+    page = _settings_page(window)
+    monkeypatch.setattr(
+        "pulse.ui.pages.settings_page.confirm", lambda *args, **kwargs: True
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+
+    page._delete_data("records")  # noqa: SLF001
+
+    assert context.db.row_count("activities") == 0
+    status = page._data_status.text()  # noqa: SLF001
+    assert "Deleted" in status
+    copy = Path(status.split("written to ")[1].rstrip("."))
+    assert copy.is_file()
+    assert "Evening run" in copy.read_text(encoding="utf-8")
+
+
+def test_nothing_stored_means_nothing_to_delete(
+    window: MainWindow, monkeypatch
+) -> None:
+    page = _settings_page(window)
+    monkeypatch.setattr(
+        "pulse.ui.pages.settings_page.confirm",
+        lambda *args, **kwargs: pytest.fail("it must not ask about nothing"),
+    )
+
+    page._delete_data("records")  # noqa: SLF001
+
+    assert "nothing stored to delete" in page._data_status.text()  # noqa: SLF001
+
+
+def test_pulse_can_be_quit_from_the_keyboard(window: MainWindow) -> None:
+    """A frameless window hides Windows' own close button, so Pulse offers
+    the shortcut every desktop application uses - and one spare."""
+    sequences = {
+        shortcut.key().toString()
+        for shortcut in window.findChildren(QShortcut)
+    }
+    assert "Ctrl+Q" in sequences
+    assert "Ctrl+W" in sequences
+
+
+def test_closing_the_window_asks_first_only_when_that_was_chosen(
+    window: MainWindow, settings: SettingsService, monkeypatch
+) -> None:
+    asked: list[str] = []
+
+    def _question(*args, **kwargs):
+        asked.append("asked")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", _question)
+
+    settings.set_confirm_exit(False)
+    window.close()
+    assert asked == []
+    assert window.isVisible() is False
+
+    settings.set_confirm_exit(True)
+    window.show()
+    window.close()
+    assert asked == ["asked"]
+    assert window.isVisible() is False
