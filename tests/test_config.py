@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import plistlib
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 
 from pulse.config import paths
 from pulse.config.app_config import AppConfig, load_config
-from pulse.config.constants import APP_VERSION, ENV_DATA_DIR
+from pulse.config.constants import APP_BUNDLE_ID, APP_NAME, APP_VERSION, ENV_DATA_DIR
 
 
 def test_defaults_are_sane() -> None:
@@ -62,3 +63,85 @@ def test_every_navigation_icon_is_bundled() -> None:
 
     missing = [page.icon for page in NAV_PAGES if not paths.icon_file(page.icon).is_file()]
     assert missing == []
+
+
+def test_each_platform_stores_its_data_where_that_platform_expects(
+    monkeypatch,
+) -> None:
+    """The database goes where the operating system puts application data.
+
+    It matters beyond tidiness on macOS: inside the App Store sandbox the
+    home directory is the application's own container, so asking for
+    ``~/Library/Application Support`` lands inside the container without the
+    application needing to know it is sandboxed.
+    """
+    monkeypatch.delenv(ENV_DATA_DIR, raising=False)
+    home = Path.home()
+
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    windows = paths.default_data_dir()
+    assert windows.name == APP_NAME
+    assert "AppData" in windows.parts
+
+    monkeypatch.setattr(paths.sys, "platform", "darwin")
+    mac = paths.default_data_dir()
+    assert mac == (home / "Library" / "Application Support" / APP_NAME).resolve()
+
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    linux = paths.default_data_dir()
+    assert linux == (home / ".local" / "share" / APP_NAME.lower()).resolve()
+
+
+def test_the_data_directory_can_always_be_moved(monkeypatch, tmp_path: Path) -> None:
+    """One environment variable relocates everything, on every platform."""
+    monkeypatch.setenv(ENV_DATA_DIR, str(tmp_path / "elsewhere"))
+    for platform in ("win32", "darwin", "linux"):
+        monkeypatch.setattr(paths.sys, "platform", platform)
+        assert paths.default_data_dir() == (tmp_path / "elsewhere").resolve()
+
+
+def test_the_macos_bundle_is_described_consistently() -> None:
+    """The bundle Apple is given says the same as the application it holds.
+
+    The spec reads the identifier and the version from the constants rather
+    than repeating them, and a mismatch between the two is the kind of thing
+    App Store Connect rejects an upload for.
+    """
+    spec = (Path(__file__).resolve().parent.parent / "pulse-macos.spec").read_text(
+        encoding="utf-8"
+    )
+    assert "APP_BUNDLE_ID" in spec
+    assert 'bundle_identifier=APP_BUNDLE_ID' in spec
+    assert '"CFBundleShortVersionString": APP_VERSION' in spec
+    # Reverse-DNS, as Apple requires, and no capital letters or underscores.
+    assert APP_BUNDLE_ID.count(".") >= 2
+    assert APP_BUNDLE_ID == APP_BUNDLE_ID.lower()
+    assert "_" not in APP_BUNDLE_ID
+
+
+def test_the_sandbox_asks_for_nothing_it_does_not_need() -> None:
+    """The entitlements are the promise that nothing leaves the computer.
+
+    A network entitlement here would make "it never leaves this computer" a
+    claim rather than something macOS enforces, so its absence is asserted.
+    """
+    root = Path(__file__).resolve().parent.parent / "packaging" / "macos"
+    with (root / "Pulse.entitlements").open("rb") as handle:
+        entitlements = plistlib.load(handle)
+
+    assert entitlements["com.apple.security.app-sandbox"] is True
+    assert entitlements["com.apple.security.files.user-selected.read-write"] is True
+    assert not any("network" in key for key in entitlements)
+    assert not any(
+        key.startswith("com.apple.security.device") for key in entitlements
+    )
+    assert not any(
+        key.startswith("com.apple.security.personal-information")
+        for key in entitlements
+    )
+
+    with (root / "Pulse.inherit.entitlements").open("rb") as handle:
+        inherited = plistlib.load(handle)
+    assert inherited["com.apple.security.inherit"] is True

@@ -12,6 +12,10 @@ APP_NAME: Final[str] = "Pulse"
 APP_DISPLAY_NAME: Final[str] = "PULSE"
 APP_TAGLINE: Final[str] = "Movement, focus and progress."
 APP_ORGANISATION: Final[str] = "Pulse Labs"
+#: Reverse-DNS identifier for the macOS application bundle. Apple requires
+#: one that belongs to the developer account the application is submitted
+#: from, so this is replaced with the identifier registered there.
+APP_BUNDLE_ID: Final[str] = "com.pulselabs.pulse"
 APP_VERSION: Final[str] = "1.0.0"
 APP_PHASE: Final[str] = "Phase 1 - Foundation"
 

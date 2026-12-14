@@ -25,9 +25,14 @@ from pulse.ui.theme.tokens import ColorTokens, Metrics, Theme
 logger = get_logger(__name__)
 
 #: Preferred UI families, best first. The first one installed wins.
+#: Tried in order; the first one installed is used. Windows first because
+#: that is where Pulse is usually run, then the macOS system faces, then the
+#: families a Linux desktop is likely to have.
 FONT_PREFERENCES: Final[tuple[str, ...]] = (
     "Segoe UI Variable Text",
     "Segoe UI",
+    "SF Pro Text",
+    "Helvetica Neue",
     "Inter",
     "Noto Sans",
     "DejaVu Sans",

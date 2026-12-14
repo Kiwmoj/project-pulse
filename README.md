@@ -23,6 +23,7 @@ to be discovered: see [Known limitations](#known-limitations).
 
 Full instructions, including how to build the executable: **[docs/installation.md](docs/installation.md)**.
 A guide to using Pulse: **[docs/user-guide.md](docs/user-guide.md)**.
+Putting it on the Mac App Store: **[docs/mac-app-store.md](docs/mac-app-store.md)**.
 
 ### From a build
 
@@ -646,6 +647,36 @@ tests in 36 files.
 
 ---
 
+## macOS
+
+Pulse is a Qt application and runs on macOS as well as Windows, and the
+repository carries what a Mac build needs: `pulse-macos.spec` (a PyInstaller
+`.app` bundle with its `Info.plist`), `packaging/macos/` (the App Store
+sandbox entitlements), `tools/make_icns.py` (the `.icns` icon, written from
+the same brand mark) and `tools/build_macos.py`.
+
+```bash
+python3 tools/build_macos.py          # dist/PULSE.app
+python3 tools/build_macos.py --sign   # signed, and wrapped as a .pkg to upload
+```
+
+The database goes to `~/Library/Application Support/Pulse`, which inside the
+App Store sandbox is the application's own container - so the same code
+lands in the right place either way. The entitlements ask for the sandbox
+and for read and write access to files the person picks in a save panel, and
+nothing else: with no network entitlement, macOS itself enforces that
+nothing leaves the computer.
+
+**None of it has been built or run on a Mac.** It was written on Windows and
+is correct by construction, not by having been executed; the first build on
+a real Mac is where that gets proven.
+[docs/mac-app-store.md](docs/mac-app-store.md) carries the submission path
+and what it costs - a Mac, 99 USD a year, and an adult to enrol if you are
+under 18. The iOS App Store is not possible with this code: PySide6 does not
+run on iPhone or iPad.
+
+---
+
 ## Privacy
 
 Pulse is built for school students, so the privacy properties are
@@ -725,6 +756,8 @@ Stated plainly, because a build that hides these is not finished:
 * **The weekly report PDF is rendered by Qt**, so it carries the fonts
   installed on the machine; it is a plain document rather than a designed one.
 * **English only**, and dates are written in the United Kingdom style.
+* **Pulse has never been run on macOS.** The macOS build files exist and the
+  code paths are there, but nothing has been built or tested on a Mac.
 * **No automated test drives the packaged executable's window.** The twelve
   acceptance checks run against the same code the executable is built from;
   the executable itself was verified by hand - it starts, creates and migrates
@@ -739,7 +772,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-983 tests, all passing, covering:
+989 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |

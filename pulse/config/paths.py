@@ -45,10 +45,20 @@ def default_data_dir() -> Path:
     if override:
         return Path(override).expanduser().resolve()
 
-    if os.name == "nt":
+    # One dimension decides this - which operating system is running - so it
+    # is read from one place, which also means a test can ask what the other
+    # platforms would do without pretending to be them.
+    if sys.platform.startswith("win"):
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         root = Path(base) if base else Path.home() / "AppData" / "Local"
         return (root / APP_NAME).resolve()
+
+    if sys.platform == "darwin":
+        # Where macOS expects an application's own files to live. Inside the
+        # App Store sandbox the home directory is already the application's
+        # container, so the same path lands in the right place there without
+        # the application having to know it is sandboxed.
+        return (Path.home() / "Library" / "Application Support" / APP_NAME).resolve()
 
     xdg = os.environ.get("XDG_DATA_HOME")
     root = Path(xdg) if xdg else Path.home() / ".local" / "share"
