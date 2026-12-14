@@ -49,7 +49,11 @@ class InfoRow(QFrame):
             )
 
         text_column = vbox(spacing=2)
-        text_column.addWidget(styled_label(title, "RowTitle", parent=self))
+        # The title wraps for the same reason the meta line does: most are a
+        # few words, but a row can be titled from something the student wrote
+        # - a journal heading, an entry title - and one long title must not
+        # set a minimum width for the whole page.
+        text_column.addWidget(styled_label(title, "RowTitle", parent=self, wrap=True))
         if meta:
             # The meta line wraps. A row that holds a sentence would otherwise
             # set a minimum width for the whole page, and push everything else

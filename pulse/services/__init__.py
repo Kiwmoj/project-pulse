@@ -26,6 +26,12 @@ from pulse.services.quest_service import (
 )
 from pulse.services.analytics_service import AnalyticsOverview, AnalyticsService
 from pulse.services.journal_service import EntryCard, JournalOverview, JournalService
+from pulse.services.journey_service import (
+    JourneyEvent,
+    JourneyOverview,
+    JourneyService,
+    PersonalRecord,
+)
 from pulse.services.recommendation_service import RecommendationService, Suggestion
 from pulse.services.recovery_service import (
     DayCheckIn,
@@ -84,6 +90,10 @@ __all__ = [
     "EntryCard",
     "JournalOverview",
     "JournalService",
+    "JourneyEvent",
+    "JourneyOverview",
+    "JourneyService",
+    "PersonalRecord",
     "RecommendationService",
     "RecoveryOverview",
     "RecoveryService",

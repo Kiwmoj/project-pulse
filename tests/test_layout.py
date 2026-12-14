@@ -209,7 +209,9 @@ def test_no_label_collapses_to_nothing(shown_window, qt_app, page_key, width) ->
 
 
 @pytest.mark.parametrize("width", TEST_WIDTHS)
-@pytest.mark.parametrize("section", ["movement", "training", "study", "journey"])
+@pytest.mark.parametrize(
+    "section", ["movement", "training", "study", "journey", "records"]
+)
 def test_every_analytics_section_fits_the_window(
     populated_window, qt_app, width, section
 ) -> None:

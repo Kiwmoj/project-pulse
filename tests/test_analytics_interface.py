@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QLabel
 
-from pulse.core.datetime_utils import today as today_date
+from pulse.core.datetime_utils import MONTH_NAMES, today as today_date
 from pulse.data.context import DataContext
 from pulse.data.models import Activity, FocusSession, JournalEntry
 from pulse.services.registry import Services
@@ -18,6 +18,7 @@ from pulse.ui.main_window import MainWindow
 from pulse.ui.pages.analytics_page import (
     JOURNEY,
     MOVEMENT,
+    RECORDS,
     STUDY,
     TRAINING,
     AnalyticsPage,
@@ -213,9 +214,10 @@ def test_the_study_section_says_focus_time_earns_nothing(
 # ----------------------------------------------------------------- journey
 
 
-def test_the_journey_section_lists_milestones_with_their_source(
+def test_the_journey_lists_what_happened_with_the_month_it_happened_in(
     window: MainWindow, context: DataContext
 ) -> None:
+    _activity(context, title="Morning run")
     context.journal.add(
         JournalEntry(
             entry_date=today_date(),
@@ -225,20 +227,100 @@ def test_the_journey_section_lists_milestones_with_their_source(
         )
     )
 
-    words = _text_of(_page(window, JOURNEY))
+    page = _page(window, JOURNEY)
+    words = _text_of(page)
 
+    assert "Morning run" in words
     assert "First 10k" in words
-    assert "Marked in your journal" in words
+    assert "Marked as a milestone" in words
+    assert MONTH_NAMES[today_date().month - 1] in words
 
 
-def test_the_journey_section_is_honest_when_there_are_none(
+def test_the_journey_says_filtering_changes_the_list_and_not_a_figure(
     window: MainWindow, context: DataContext
 ) -> None:
     _activity(context)
 
-    words = _text_of(_page(window, JOURNEY))
+    assert "never what a figure says" in _text_of(_page(window, JOURNEY))
 
-    assert "No milestones yet" in words
+
+def test_a_category_chip_narrows_the_journey_without_changing_the_counts(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context, title="Morning run")
+    day = today_date()
+    context.focus.start(
+        FocusSession(
+            occurred_on=day,
+            started_at=f"{day.isoformat()}T16:00:00",
+            planned_minutes=25,
+            focus_seconds=25 * 60,
+            subject="Physics",
+            status="finished",
+        )
+    )
+    page = _page(window, JOURNEY)
+
+    page._toggle_kind("study")  # noqa: SLF001
+    words = _text_of(page)
+
+    assert "Physics" in words
+    assert "Morning run" not in words
+    assert page._journey is not None  # noqa: SLF001
+    assert page._journey.total_events == 2  # noqa: SLF001
+
+
+def test_filters_that_match_nothing_say_so_and_offer_a_way_back(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context)
+    page = _page(window, JOURNEY)
+
+    page._toggle_kind("quest")  # noqa: SLF001
+
+    assert "Nothing matches those filters" in _text_of(page)
+
+    page._clear_kinds()  # noqa: SLF001
+
+    assert "Evening run" in _text_of(page)
+
+
+def test_the_journey_is_honest_when_nothing_has_happened_yet(
+    window: MainWindow,
+) -> None:
+    assert "Nothing to show yet" in _text_of(_page(window, JOURNEY))
+
+
+# ----------------------------------------------------------------- records
+
+
+def test_the_records_section_prints_personal_bests_with_their_day(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context, title="Long run", duration_minutes=75, distance_km=10.4)
+
+    words = _text_of(_page(window, RECORDS))
+
+    assert "Longest session" in words
+    assert "1 h 15 min" in words
+    assert "10.4 km" in words
+
+
+def test_the_records_section_says_whose_history_it_is_measuring_against(
+    window: MainWindow, context: DataContext
+) -> None:
+    _activity(context)
+
+    words = _text_of(_page(window, RECORDS))
+
+    assert "does not rank you against other people" in words
+    assert "not as a bar you have to clear again" in words
+
+
+def test_the_records_section_is_honest_when_there_are_none(
+    window: MainWindow,
+) -> None:
+    assert "No records yet" in _text_of(_page(window, RECORDS))
 
 
 # ------------------------------------------------------------------ grain

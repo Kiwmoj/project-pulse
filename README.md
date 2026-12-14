@@ -308,8 +308,21 @@ minutes by type (a type never recorded does not appear as a zero slice) and
 frequency by weekday. Training carries session history and a progression line
 per movement, naming when no weights were logged. Study charts focus time and
 says in writing that it earns nothing — no study streak, no points, no target
-to fall behind. Journey lists milestones from three sources, each entry dated
-from the record that produced it and naming which record that was.
+to fall behind.
+
+**Journey** is the chronological record: activities, training, focus sessions,
+achievements, completed quests, journal entries and levels, grouped by month,
+newest first. Each entry is dated from the record that produced it and
+labelled with where it came from. Category chips and a date filter narrow what
+is listed; they never change a figure, and the chips keep saying how many
+entries of each kind exist rather than how many survived the filter.
+
+**Records** are personal bests against the student's own history, which is the
+only history Pulse has: longest session, furthest distance, busiest week,
+longest focus session, total recorded, and the heaviest logged set for each
+movement. A movement logged without weights reports its sets rather than
+printing 0 kg. Nothing here ranks one student against another, and a record is
+reported as something that happened on a day — not as a bar to clear again.
 
 ### Journal
 The one place in Pulse where the records are prose rather than numbers, and
@@ -530,6 +543,7 @@ pulse/
 │   ├── recovery_service.py     the daily check-in, read back without a score
 │   ├── journal_service.py      entries, tags, milestones and finding them again
 │   ├── analytics_service.py    the trends, distribution and progressions charted
+│   ├── journey_service.py      the chronological record, and personal bests
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -561,7 +575,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-865 tests, all passing, covering:
+903 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -591,6 +605,7 @@ python -m pytest
 | Check-ins: storing, correcting, clearing an answer, no combined score, no instruction to push through | `test_recovery_service.py` |
 | The week engine: each rule, the exclusive rest day, the quiet volume rules, nothing over a lesson or an exam | `test_week_engine.py` |
 | Analytics: empty periods kept, window edges, distribution and frequency, milestone sources | `test_analytics_service.py` |
+| Journey: provenance of every entry, category and date filtering, records with no ranking | `test_journey_service.py` |
 | Analytics page: each section, the empty states, the grain switch, clicking a period | `test_analytics_interface.py` |
 | Journal: tag tidying, tag-exact filtering, edits that keep the date, deletes that take the tags | `test_journal_service.py` |
 | Journal page: writing, editing, milestones, the delete confirmation, every filter | `test_journal_interface.py` |

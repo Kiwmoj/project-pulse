@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Final
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
 from pulse.core.datetime_utils import format_duration
 from pulse.core.logging_setup import get_logger
@@ -21,8 +21,15 @@ from pulse.services.analytics_service import (
     WEEKS,
     AnalyticsOverview,
     Frequency,
-    Milestone,
     TypeShare,
+)
+from pulse.services.journey_service import (
+    KIND_LABELS,
+    PERIOD_CHOICES,
+    ALL_TIME,
+    JourneyEvent,
+    JourneyOverview,
+    PersonalRecord,
 )
 from pulse.services.registry import Services
 from pulse.services.treadmill_service import TrendSeries
@@ -33,6 +40,7 @@ from pulse.ui.widgets.card import Card
 from pulse.ui.widgets.charts.progression_line import ProgressionChart, progression_caption
 from pulse.ui.widgets.charts.trend_bars import TrendChart, series_caption
 from pulse.ui.widgets.empty_state import EmptyState
+from pulse.ui.widgets.chip import FilterChip
 from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.labels import badge, caption, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import clear_layout, hbox, vbox
@@ -50,23 +58,18 @@ MOVEMENT: Final[str] = "movement"
 TRAINING: Final[str] = "training"
 STUDY: Final[str] = "study"
 JOURNEY: Final[str] = "journey"
+RECORDS: Final[str] = "records"
 SECTION_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Movement", MOVEMENT),
     ("Training", TRAINING),
     ("Study", STUDY),
     ("Journey", JOURNEY),
+    ("Records", RECORDS),
 )
 SECTIONS: Final[frozenset[str]] = frozenset(key for _label, key in SECTION_CHOICES)
 
 #: How wide a figure tile asks to be before the grid adds a column.
 _TILE_WIDTH: Final[int] = 190
-#: The icon used for each kind of milestone.
-_MILESTONE_ICONS: Final[dict[str, str]] = {
-    "journal": "journal",
-    "level": "zap",
-    "achievement": "achievements",
-}
-
 
 class AnalyticsPage(BasePage):
     """Trends, distribution, progression and the milestones behind them."""
@@ -87,6 +90,9 @@ class AnalyticsPage(BasePage):
         self._overview: AnalyticsOverview | None = None
         self._section = MOVEMENT
         self._grain = WEEKS
+        self._journey: JourneyOverview | None = None
+        self._kinds: set[str] = set()
+        self._period = ALL_TIME
 
         self._build_static()
         self.reload()
@@ -98,6 +104,9 @@ class AnalyticsPage(BasePage):
 
     def reload(self) -> None:
         self._overview = self._services.analytics.overview(grain=self._grain)
+        self._journey = self._services.journey.overview(
+            kinds=self._kinds or None, period=self._period
+        )
         self._render(self._overview)
 
     # -------------------------------------------------------------- scaffold
@@ -122,7 +131,12 @@ class AnalyticsPage(BasePage):
         self._sections.changed.connect(self._on_section)
         self._grains = SegmentedControl(GRAIN_CHOICES, current=self._grain, parent=self)
         self._grains.changed.connect(self._on_grain)
-        controls.add_widgets([self._sections, self._grains])
+        self._periods = SegmentedControl(
+            PERIOD_CHOICES, current=self._period, parent=self
+        )
+        self._periods.changed.connect(self._on_period)
+        self._periods.setVisible(False)
+        controls.add_widgets([self._sections, self._grains, self._periods])
         self.add_widget(controls)
 
         self._host = QFrame(self)
@@ -138,8 +152,9 @@ class AnalyticsPage(BasePage):
         if key not in SECTIONS:  # pragma: no cover - the control offers no others
             return
         self._section = key
-        # The grain only applies to the three charted sections.
-        self._grains.setVisible(key != JOURNEY)
+        # The grain only applies to the charted sections.
+        self._grains.setVisible(key in {MOVEMENT, TRAINING, STUDY})
+        self._periods.setVisible(key == JOURNEY)
         if self._overview is not None:
             self._render(self._overview)
 
@@ -147,12 +162,31 @@ class AnalyticsPage(BasePage):
         self._grain = key
         self.reload()
 
+    def _on_period(self, key: str) -> None:
+        self._period = key
+        self.reload()
+
+    def _toggle_kind(self, kind: str) -> None:
+        if kind in self._kinds:
+            self._kinds.discard(kind)
+        else:
+            self._kinds.add(kind)
+        self.reload()
+
+    def _clear_kinds(self) -> None:
+        self._kinds.clear()
+        self._period = ALL_TIME
+        self._periods.set_current(ALL_TIME, notify=False)
+        self.reload()
+
     # --------------------------------------------------------------- drawing
 
     def _render(self, overview: AnalyticsOverview) -> None:
         clear_layout(self._box)
 
-        if overview.is_empty:
+        # The journey and the records read the database for themselves, and
+        # have their own words for an empty one; this is the charted sections'.
+        if overview.is_empty and self._section in {MOVEMENT, TRAINING, STUDY}:
             self._box.addWidget(
                 EmptyState(
                     "Nothing to chart yet",
@@ -174,8 +208,10 @@ class AnalyticsPage(BasePage):
             self._render_training(overview)
         elif self._section == STUDY:
             self._render_study(overview)
+        elif self._section == JOURNEY:
+            self._render_journey()
         else:
-            self._render_journey(overview)
+            self._render_records()
 
     # ------------------------------------------------------------- movement
 
@@ -390,43 +426,170 @@ class AnalyticsPage(BasePage):
 
     # -------------------------------------------------------------- journey
 
-    def _render_journey(self, overview: AnalyticsOverview) -> None:
-        if not overview.milestones:
+    def _render_journey(self) -> None:
+        journey = self._journey
+        if journey is None or journey.is_empty:
             self._box.addWidget(
                 self._nothing_here(
-                    "No milestones yet",
-                    "Levels, achievements and the entries you mark as "
-                    "milestones in your journal appear here, newest first.",
+                    "Nothing to show yet",
+                    "The journey lists what you have done, in order: sessions, "
+                    "training, focus time, achievements, quests, journal "
+                    "entries and levels. It fills in as you record them.",
                 )
             )
             return
 
+        self._box.addWidget(self._journey_filters(journey))
+
+        if journey.filtered_out:
+            self._box.addWidget(
+                EmptyState(
+                    "Nothing matches those filters",
+                    f"There are {journey.total_events} entries in your journey. "
+                    "None of them are in this range and category.",
+                    theme=self._theme,
+                    icon_name="search",
+                    action_text="Clear the filters",
+                    on_action=self._clear_kinds,
+                    parent=self._host,
+                )
+            )
+            return
+
+        for month in journey.months:
+            card = Card(
+                month.label,
+                month.summary,
+                theme=self._theme,
+                icon_name="calendar-days",
+                parent=self._host,
+            )
+            for event in month.events:
+                card.add_widget(self._journey_row(event, card))
+            self._box.addWidget(card)
+
+    def _journey_filters(self, journey: JourneyOverview) -> Card:
         card = Card(
-            "Milestones",
-            f"{len(overview.milestones)} so far",
+            "Your journey",
+            f"{journey.shown} of {journey.total_events} entries",
             theme=self._theme,
-            icon_name="sparkle",
+            icon_name="route",
             parent=self._host,
         )
-        for milestone in overview.milestones:
-            card.add_widget(self._milestone_row(milestone, card))
+        chips = FlowRow(horizontal_spacing=7, vertical_spacing=7, parent=card)
+        for kind, count in journey.counts:
+            chip = FilterChip(
+                KIND_LABELS.get(kind, kind.title()),
+                value=kind,
+                count=count,
+                parent=card,
+            )
+            chip.setChecked(kind in self._kinds)
+            chip.clicked.connect(lambda _checked=False, key=kind: self._toggle_kind(key))
+            chips.add_widget(chip)
+        if self._kinds or self._period != ALL_TIME:
+            clear = QPushButton("Clear", card)
+            clear.setObjectName("LinkButton")
+            clear.clicked.connect(self._clear_kinds)
+            chips.add_widget(clear)
+        card.add_widget(chips)
         card.add_widget(
             caption(
-                "Each one is dated from the record that produced it, and says "
-                "which record that was.",
+                "Filtering changes what is listed, never what a figure says.",
                 parent=card,
                 wrap=True,
             )
         )
-        self._box.addWidget(card)
+        return card
 
-    def _milestone_row(self, milestone: Milestone, parent: QWidget) -> InfoRow:
+    def _journey_row(self, event: JourneyEvent, parent: QWidget) -> InfoRow:
         return InfoRow(
-            milestone.title,
-            meta=f"{milestone.when_label} - {milestone.detail}",
+            event.title,
+            meta=f"{event.when_label} - {event.detail}",
+            trailing_badge=event.kind_label.rstrip("s"),
             theme=self._theme,
-            icon_name=_MILESTONE_ICONS.get(milestone.kind, "sparkle"),
+            icon_name=event.icon,
             parent=parent,
+        )
+
+    # -------------------------------------------------------------- records
+
+    def _render_records(self) -> None:
+        journey = self._journey
+        if journey is None or not journey.has_records:
+            self._box.addWidget(
+                self._nothing_here(
+                    "No records yet",
+                    "A record here is a day that happened: your longest "
+                    "session, your furthest distance, the heaviest set you "
+                    "logged. Nothing is compared with anybody else.",
+                )
+            )
+            return
+
+        if journey.records:
+            tiles = [
+                self._record_tile(record) for record in journey.records
+            ]
+            self._box.addWidget(
+                build_responsive_grid(
+                    tiles, columns=3, min_item_width=240, gap=14, parent=self._host
+                )
+            )
+
+        if journey.exercise_records:
+            card = Card(
+                "Movement by movement",
+                "The heaviest set you logged for each",
+                theme=self._theme,
+                icon_name="training",
+                parent=self._host,
+            )
+            for record in journey.exercise_records:
+                card.add_widget(
+                    InfoRow(
+                        record.label,
+                        meta=f"{record.detail} - {record.when_label}"
+                        if record.when_label
+                        else record.detail,
+                        trailing=record.value,
+                        theme=self._theme,
+                        icon_name="training",
+                        parent=card,
+                    )
+                )
+            self._box.addWidget(card)
+
+        note = Card(
+            "What a record is here",
+            "Your own history, and nobody else's",
+            theme=self._theme,
+            icon_name="info",
+            parent=self._host,
+        )
+        note.add_widget(
+            secondary(
+                "Every record on this page is measured against your own "
+                "earlier sessions. Pulse does not rank you against other "
+                "people, and a record is reported as something that happened "
+                "on a day - not as a bar you have to clear again.",
+                parent=note,
+                wrap=True,
+            )
+        )
+        self._box.addWidget(note)
+
+    def _record_tile(self, record: PersonalRecord) -> StatTile:
+        detail = record.detail
+        if record.when_label:
+            detail = f"{detail} - {record.when_label}"
+        return StatTile(
+            record.label,
+            record.value,
+            hint=detail,
+            theme=self._theme,
+            icon_name="sparkle",
+            parent=self._host,
         )
 
     # --------------------------------------------------------------- pieces
@@ -448,7 +611,7 @@ class AnalyticsPage(BasePage):
         )
         chart = TrendChart(self._theme, parent=card)
         chart.set_series(series)
-        chart.period_selected.connect(self._on_period)
+        chart.period_selected.connect(self._on_period_clicked)
         card.add_widget(chart)
         if extra:
             card.add_widget(caption(extra, parent=card))
@@ -471,7 +634,8 @@ class AnalyticsPage(BasePage):
             parent=self._host,
         )
 
-    def _on_period(self, point: object) -> None:
+    def _on_period_clicked(self, point: object) -> None:
+        """A bar was clicked: open the first day of that period in the feed."""
         start = getattr(point, "start", None)
         if start is not None:
             self.day_selected.emit(start)
