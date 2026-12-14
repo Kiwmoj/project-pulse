@@ -39,6 +39,15 @@ QPushButton:disabled { background-color: $surface_alt; color: $text_muted; borde
 }
 #GhostButton:hover { background-color: $surface_hover; color: $text_primary; border-color: $border_strong; }
 
+/* The same shape as a ghost button, in the colour Pulse uses for anything
+   that removes records, so a deletion never looks like an ordinary action. */
+#DangerGhostButton {
+    background-color: transparent;
+    border: 1px solid $danger;
+    color: $danger;
+}
+#DangerGhostButton:hover { background-color: $danger; color: $text_on_accent; }
+
 #QuickAction {
     background-color: $surface_alt;
     border: 1px solid $border;

@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QDialog, QFrame, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.icon_button import IconButton
@@ -33,6 +40,7 @@ class PulseDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._theme = theme
+        self._sized = False
         self.setModal(True)
         self.setWindowTitle(title)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -63,9 +71,25 @@ class PulseDialog(QDialog):
         frame_layout.addWidget(header)
 
         # -------------------------------------------------------------- body
+        # The body scrolls. A form with a dozen fields is taller than a
+        # 768-pixel laptop screen, and a dialog that runs off the bottom
+        # takes its Save button with it; the header and footer stay put so
+        # the buttons are always reachable.
         body_host = QFrame(self._frame)
+        self._body_host = body_host
         self.body: QVBoxLayout = vbox(body_host, margins=padding, spacing=12)
-        frame_layout.addWidget(body_host, 1)
+        self._body_scroll = QScrollArea(self._frame)
+        self._body_scroll.setObjectName("DialogBody")
+        self._body_scroll.setWidgetResizable(True)
+        self._body_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._body_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._body_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self._body_scroll.setWidget(body_host)
+        frame_layout.addWidget(self._body_scroll, 1)
 
         # ------------------------------------------------------------ footer
         footer = QFrame(self._frame)
@@ -88,7 +112,43 @@ class PulseDialog(QDialog):
         self._submit.setAutoDefault(True)
         self._submit.clicked.connect(self._try_accept)
         footer_layout.addWidget(self._submit)
+        self._footer = footer
         frame_layout.addWidget(footer)
+
+    # ----------------------------------------------------------------- size
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        """As tall as the form needs, but never taller than the screen.
+
+        ``QScrollArea`` asks for a nominal size of its own, so the height is
+        worked out from the pieces: the body's own height when it fits, and
+        the screen's when it does not.
+        """
+        body = self._body_host.sizeHint()
+        wanted = (
+            self._header.sizeHint().height()
+            + body.height()
+            + self._footer.sizeHint().height()
+        )
+        width = max(super().sizeHint().width(), body.width(), self.minimumWidth())
+        return QSize(width, min(wanted, self._room_on_screen()))
+
+    def showEvent(self, event: object) -> None:  # noqa: N802 - Qt naming
+        """Settle the size once, the first time the dialog is shown."""
+        super().showEvent(event)  # type: ignore[arg-type]
+        if self._sized:
+            return
+        self._sized = True
+        self.adjustSize()
+
+    def _room_on_screen(self) -> int:
+        """How tall a dialog may be on the screen it is opening on."""
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:  # pragma: no cover - there is always a screen
+            return 720
+        # Leave a margin so the dialog never sits edge to edge with the
+        # taskbar, and so it is obviously a dialog rather than a window.
+        return max(360, int(screen.availableGeometry().height() * 0.9))
 
     # ------------------------------------------------------------- behaviour
 

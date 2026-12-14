@@ -57,6 +57,7 @@ class Database:
         self._enable_foreign_keys = enable_foreign_keys
         self._connection: sqlite3.Connection | None = None
         self._savepoint_depth = 0
+        self._revision = 0
 
     # ------------------------------------------------------------------ setup
 
@@ -191,9 +192,26 @@ class Database:
 
     # --------------------------------------------------------------- queries
 
+    @property
+    def revision(self) -> int:
+        """How many statements have changed this database since it opened.
+
+        The interface uses it to tell whether a page it has already drawn is
+        still true: nothing has been written, so nothing needs re-reading.
+        It counts writes rather than identifying them, so it can only ever
+        cause a page to re-read when it did not have to - never the reverse.
+        """
+        return self._revision
+
+    def _note_write(self, sql: str) -> None:
+        head = sql.lstrip()[:6].upper()
+        if head.startswith(("INSERT", "UPDATE", "DELETE", "REPLAC", "CREATE", "DROP", "ALTER")):
+            self._revision += 1
+
     def execute(self, sql: str, params: Params = ()) -> sqlite3.Cursor:
         """Execute a statement, wrapping storage errors."""
         try:
+            self._note_write(sql)
             return self.connection.execute(sql, params)
         except sqlite3.Error as exc:
             raise DatabaseError(
@@ -203,6 +221,7 @@ class Database:
 
     def executemany(self, sql: str, seq_params: Sequence[Params]) -> sqlite3.Cursor:
         try:
+            self._note_write(sql)
             return self.connection.executemany(sql, seq_params)
         except sqlite3.Error as exc:
             raise DatabaseError(
@@ -212,6 +231,7 @@ class Database:
 
     def executescript(self, script: str) -> None:
         try:
+            self._revision += 1
             self.connection.executescript(script)
         except sqlite3.Error as exc:
             raise DatabaseError("A database script failed.", detail=str(exc)) from exc

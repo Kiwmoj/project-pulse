@@ -81,6 +81,18 @@ class ExerciseSetRepository(BaseRepository):
         )
         return {int(row["entry"]): int(row["total"]) for row in rows}
 
+    def counts_by_activity(self) -> dict[int, int]:
+        """How many sets each session has, in one query.
+
+        Asking per session is one query per row, which the journey feels at
+        a few thousand sessions; this is the same answer in one read.
+        """
+        rows = self.db.query_all(
+            f"SELECT activity_id AS entry, COUNT(*) AS total FROM {self.table} "  # noqa: S608
+            "GROUP BY activity_id"
+        )
+        return {int(row["entry"]): int(row["total"]) for row in rows}
+
     def count_for_activity(self, activity_id: int) -> int:
         return int(
             self.db.query_scalar(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from pathlib import Path
 
@@ -139,3 +140,64 @@ def test_context_manager_closes(tmp_path: Path) -> None:
     with Database(tmp_path / "pulse.db") as db:
         assert db.is_connected
     assert not db.is_connected
+
+
+def test_the_revision_counts_writes_and_ignores_reads(memory_db) -> None:
+    """The interface reads this to tell whether a drawn page is still true."""
+    memory_db.execute("CREATE TABLE counter_demo (id INTEGER PRIMARY KEY, note TEXT)")
+    start = memory_db.revision
+
+    memory_db.query_all("SELECT * FROM counter_demo")
+    memory_db.query_scalar("SELECT COUNT(*) FROM counter_demo")
+    assert memory_db.revision == start, "reading must not look like a change"
+
+    memory_db.insert("counter_demo", {"note": "one"})
+    after_insert = memory_db.revision
+    assert after_insert > start
+
+    memory_db.execute("UPDATE counter_demo SET note = 'two' WHERE id = 1")
+    assert memory_db.revision > after_insert
+
+
+def test_records_survive_a_connection_that_was_never_closed(tmp_path: Path) -> None:
+    """What was committed is there again after an unclean exit.
+
+    Pulse writes with write-ahead logging on, so a session that ends without
+    a tidy close - the machine loses power, the process is killed - leaves a
+    -wal file beside the database. Opening it again must replay that file
+    rather than lose the records it holds.
+    """
+    path = tmp_path / "pulse.db"
+    abandoned = Database(path)
+    abandoned.execute("CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT)")
+    with abandoned.transaction():
+        abandoned.insert("note", {"body": "written before the lights went out"})
+    # No close(): the connection object is simply dropped, as it would be if
+    # the process ended here.
+    del abandoned
+
+    reopened = Database(path)
+    try:
+        rows = reopened.query_all("SELECT body FROM note")
+        assert [row["body"] for row in rows] == ["written before the lights went out"]
+        assert reopened.integrity_check() is True
+    finally:
+        reopened.close()
+
+
+def test_a_rolled_back_write_leaves_nothing_behind_on_disk(tmp_path: Path) -> None:
+    """A failed write is not half-stored, even after the file is reopened."""
+    path = tmp_path / "pulse.db"
+    db = Database(path)
+    db.execute("CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+    with contextlib.suppress(DatabaseError):
+        with db.transaction():
+            db.insert("note", {"body": "first"})
+            db.execute("INSERT INTO note (body) VALUES (NULL)")
+    db.close()
+
+    again = Database(path)
+    try:
+        assert again.row_count("note") == 0
+    finally:
+        again.close()

@@ -46,8 +46,14 @@ from pulse.ui.widgets.responsive_grid import build_responsive_grid
 
 logger = get_logger(__name__)
 
-#: Rows rendered before the feed stops; the filters are there to narrow it.
-_MAX_ROWS: Final[int] = 120
+#: Rows drawn in one go. Every row is a couple of dozen widgets, and a
+#: student with years of records has thousands of them: drawing the lot
+#: keeps the window still for seconds. A page at a time appears at once,
+#: and "Show more" adds the next page.
+_PAGE_ROWS: Final[int] = 40
+#: The most rows the page will hold at once, however many times "Show more"
+#: is pressed. Past this the filters are the better tool, and the page says so.
+_MAX_ROWS: Final[int] = 400
 
 
 class ActivityPage(BasePage):
@@ -68,6 +74,8 @@ class ActivityPage(BasePage):
         self._services = services
         self._filter = FeedFilter()
         self._feed: ActivityFeed | None = None
+        #: How many rows the feed is currently showing.
+        self._shown = _PAGE_ROWS
         self._chips: list[FilterChip] = []
 
         self._build_static()
@@ -76,7 +84,15 @@ class ActivityPage(BasePage):
     # ----------------------------------------------------------- shell hooks
 
     def on_show(self) -> None:
-        self.reload()
+        # Redrawing the feed is real work once there are years of records, and
+        # coming back to a page nobody has written to since is the common
+        # case, so it is only redrawn when something has changed.
+        if self.records_changed_since_drawn(self._services.data.db.revision):
+            self.reload()
+
+    def _reset_paging(self) -> None:
+        """A new filter is a new list, so it starts at the first page again."""
+        self._shown = _PAGE_ROWS
 
     def reload(self) -> None:
         """Re-read the feed with the current filter and redraw the list."""
@@ -84,6 +100,7 @@ class ActivityPage(BasePage):
         self._render_summary(self._feed)
         self._render_rows(self._feed)
         self._sync_controls(self._feed)
+        self.mark_drawn(self._services.data.db.revision)
 
     # --------------------------------------------------------- page scaffold
 
@@ -232,26 +249,60 @@ class ActivityPage(BasePage):
             self._list_layout.addWidget(self._nothing_matches())
             return
 
+        limit = min(self._shown, _MAX_ROWS)
         rendered = 0
+        stopped_early = False
         for group in feed.groups:
+            if rendered >= limit:
+                stopped_early = True
+                break
             if group.label:
                 self._list_layout.addWidget(self._day_heading(group))
             for activity in group.activities:
+                if rendered >= limit:
+                    stopped_early = True
+                    break
                 row = ActivityRow(activity, self.theme, show_actions=True, parent=self)
                 row.edit_requested.connect(self._edit)
                 row.delete_requested.connect(self._delete)
                 self._list_layout.addWidget(row)
                 rendered += 1
-                if rendered >= _MAX_ROWS:
-                    self._list_layout.addWidget(
-                        caption(
-                            f"Showing the first {_MAX_ROWS} activities. "
-                            "Narrow the filters to see the rest.",
-                            parent=self,
-                            wrap=True,
-                        )
-                    )
-                    return
+
+        if not stopped_early:
+            return
+
+        total = feed.summary.count
+        self._list_layout.addWidget(
+            caption(
+                f"Showing {rendered} of {total} activities.",
+                parent=self,
+                wrap=True,
+            )
+        )
+        if limit >= _MAX_ROWS:
+            self._list_layout.addWidget(
+                caption(
+                    f"That is as many as this page shows at once. Narrow the "
+                    f"filters to reach the rest - every one of the {total} is "
+                    "still stored.",
+                    parent=self,
+                    wrap=True,
+                )
+            )
+            return
+        more = QPushButton(
+            f"Show {min(_PAGE_ROWS, _MAX_ROWS - rendered, total - rendered)} more", self
+        )
+        more.setObjectName("GhostButton")
+        more.setCursor(Qt.CursorShape.PointingHandCursor)
+        more.clicked.connect(self._show_more)
+        self._list_layout.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def _show_more(self) -> None:
+        """Draw the next page of rows, keeping the ones already there."""
+        self._shown = min(self._shown + _PAGE_ROWS, _MAX_ROWS)
+        if self._feed is not None:
+            self._render_rows(self._feed)
 
     def _day_heading(self, group) -> QWidget:
         host = QFrame(self)
@@ -316,18 +367,22 @@ class ActivityPage(BasePage):
 
     def _on_search(self, text: str) -> None:
         self._filter = self._filter.with_search(text)
+        self._reset_paging()
         self.reload()
 
     def _on_period(self, period: str) -> None:
         self._filter = self._filter.with_period(period)
+        self._reset_paging()
         self.reload()
 
     def _on_sort(self, sort: str) -> None:
         self._filter = self._filter.with_sort(sort)
+        self._reset_paging()
         self.reload()
 
     def _on_type(self, key: str) -> None:
         self._filter = self._filter.with_type_toggled(key)
+        self._reset_paging()
         self.reload()
 
     def _on_clear(self) -> None:

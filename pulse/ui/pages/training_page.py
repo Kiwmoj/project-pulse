@@ -125,13 +125,18 @@ class TrainingPage(BasePage):
     # ----------------------------------------------------------- shell hooks
 
     def on_show(self) -> None:
-        self.reload()
+        # Redrawing the library is real work once there are years of records, and
+        # coming back to a page nobody has written to since is the common
+        # case, so it is only redrawn when something has changed.
+        if self.records_changed_since_drawn(self._services.data.db.revision):
+            self.reload()
 
     def reload(self) -> None:
         """Re-read everything on the page and redraw it."""
         self._reload_plans()
         self._reload_treadmill()
         self._reload_strength()
+        self.mark_drawn(self._services.data.db.revision)
 
     def _reload_plans(self) -> None:
         """Re-read the library with the current filter and redraw it."""

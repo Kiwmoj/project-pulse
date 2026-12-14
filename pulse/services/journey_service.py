@@ -174,10 +174,14 @@ class JourneyService:
 
     # --------------------------------------------------------------- events
 
-    def all_events(self) -> tuple[JourneyEvent, ...]:
+    def _all_activities(self) -> list:
+        """Every session ever recorded, read once per call that needs them."""
+        return self._data.activities.list_between(date(1970, 1, 1), date(2999, 12, 31))
+
+    def all_events(self, activities: list | None = None) -> tuple[JourneyEvent, ...]:
         """Every dated thing in the database, newest first."""
         events: list[JourneyEvent] = []
-        events.extend(self._activity_events())
+        events.extend(self._activity_events(activities))
         events.extend(self._study_events())
         events.extend(self._achievement_events())
         events.extend(self._quest_events())
@@ -193,12 +197,13 @@ class JourneyService:
         period: str = ALL_TIME,
         today: date | None = None,
         limit: int = PAGE_SIZE,
+        events: Iterable[JourneyEvent] | None = None,
     ) -> tuple[JourneyEvent, ...]:
         wanted = set(kinds) if kinds else None
         start = _period_start(period, today or today_date())
         found = [
             event
-            for event in self.all_events()
+            for event in (self.all_events() if events is None else events)
             if (wanted is None or event.kind in wanted)
             and (start is None or event.day >= start)
         ]
@@ -214,24 +219,30 @@ class JourneyService:
             for (year, month), items in sorted(grouped.items(), reverse=True)
         )
 
-    def counts(self) -> tuple[tuple[str, int], ...]:
+    def counts(
+        self, events: Iterable[JourneyEvent] | None = None
+    ) -> tuple[tuple[str, int], ...]:
         """How many events of each kind exist, in a stable order."""
         tally: dict[str, int] = {}
-        for event in self.all_events():
+        for event in self.all_events() if events is None else events:
             tally[event.kind] = tally.get(event.kind, 0) + 1
         return tuple((kind, tally[kind]) for kind in KIND_ORDER if kind in tally)
 
     # -------------------------------------------------------------- sources
 
-    def _activity_events(self) -> list[JourneyEvent]:
+    def _activity_events(self, activities: list | None = None) -> list[JourneyEvent]:
         out = []
-        for item in self._data.activities.list_between(date(1970, 1, 1), date(2999, 12, 31)):
+        # One read for every session's set count, rather than one query per
+        # session: at a few thousand sessions the difference is the page
+        # appearing at once or visibly thinking about it.
+        set_counts = self._data.exercise_sets.counts_by_activity()
+        for item in self._all_activities() if activities is None else activities:
             info = activity_type(item.activity_type)
             parts = [info.label, format_duration(item.duration_minutes)]
             if item.distance_km:
                 parts.append(f"{item.distance_km:g} km")
             trained = item.workout_id is not None or bool(
-                self._data.exercise_sets.count_for_activity(item.id or 0)
+                set_counts.get(item.id or 0)
             )
             out.append(
                 JourneyEvent(
@@ -324,11 +335,9 @@ class JourneyService:
 
     # -------------------------------------------------------------- records
 
-    def records(self) -> tuple[PersonalRecord, ...]:
+    def records(self, activities: list | None = None) -> tuple[PersonalRecord, ...]:
         """Personal bests, each one a day that happened."""
-        activities = self._data.activities.list_between(
-            date(1970, 1, 1), date(2999, 12, 31)
-        )
+        activities = self._all_activities() if activities is None else activities
         out: list[PersonalRecord] = []
 
         timed = [item for item in activities if item.duration_minutes > 0]
@@ -469,14 +478,20 @@ class JourneyService:
         period: str = ALL_TIME,
         today: date | None = None,
     ) -> JourneyOverview:
-        shown = self.events(kinds=kinds, period=period, today=today)
-        counts = self.counts()
+        # Read the journey once and use it for both the filtered list and
+        # the counts on the chips, rather than assembling it twice.
+        activities = self._all_activities()
+        everything = self.all_events(activities)
+        shown = self.events(
+            kinds=kinds, period=period, today=today, events=everything
+        )
+        counts = self.counts(everything)
         total = sum(count for _kind, count in counts)
         return JourneyOverview(
             months=self.months(shown),
             counts=counts,
             total_events=total,
-            records=self.records(),
+            records=self.records(activities),
             exercise_records=self.exercise_records(),
             shown=len(shown),
             filtered_out=bool(total and not shown),

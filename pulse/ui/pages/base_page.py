@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
 
+from pulse.core.datetime_utils import today as today_date
 from pulse.ui.navigation import PageSpec
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.layout_helpers import clear_layout, vbox
@@ -32,6 +35,10 @@ class BasePage(QWidget):
         super().__init__(parent)
         self._spec = spec
         self._theme = theme
+        #: The database revision the page's contents were drawn from.
+        self._drawn_at = -1
+        #: The day they were drawn on, so "Today" cannot go stale overnight.
+        self._drawn_on: date | None = None
         self.setObjectName(f"Page_{spec.key}")
 
         metrics = theme.metrics
@@ -77,6 +84,25 @@ class BasePage(QWidget):
 
     def on_show(self) -> None:
         """Called when the page becomes visible. Override to refresh data."""
+
+    # ------------------------------------------------------- re-reading work
+
+    def records_changed_since_drawn(self, revision: int) -> bool:
+        """Whether this page's contents could have gone out of date.
+
+        Re-reading and rebuilding a page costs real time once a student has
+        years of records, and switching back to a page that nobody has
+        written to since is the common case. The counter only ever rises on
+        a write, so the worst this can do is redraw a page that did not
+        need it. The day is checked as well: a page left open overnight
+        says "Today" about yesterday otherwise.
+        """
+        return revision != self._drawn_at or today_date() != self._drawn_on
+
+    def mark_drawn(self, revision: int) -> None:
+        """Record the state of the database this page's contents came from."""
+        self._drawn_at = revision
+        self._drawn_on = today_date()
 
     def on_hide(self) -> None:
         """Called when the page is navigated away from."""

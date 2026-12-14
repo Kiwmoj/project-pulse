@@ -13,6 +13,7 @@ from typing import Iterator
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from pulse.data.context import DataContext
 from pulse.data.models import Activity, SchoolScheduleEntry
@@ -466,3 +467,109 @@ def test_search_opens_the_page_holding_the_record(window: MainWindow) -> None:
 
     window._open_search_result(results[0])  # noqa: SLF001
     assert window.current_page_key == results[0].page_key
+
+
+# ----------------------------------------------------- a long history, drawn
+
+
+def _seed_many(context: DataContext, count: int, day: date) -> None:
+    """Enough activities that the feed has to draw them a page at a time."""
+    for index in range(count):
+        context.activities.add(
+            Activity(
+                title=f"Session {index + 1}",
+                activity_type="run",
+                occurred_on=day,
+                duration_minutes=30,
+            )
+        )
+
+
+def test_a_long_feed_is_drawn_a_page_at_a_time(
+    qt_app, seeded: DataContext, settings: SettingsService, today: date
+) -> None:
+    """Every row is a couple of dozen widgets, so they are not all drawn."""
+    from pulse.ui.pages.activity_page import _PAGE_ROWS
+
+    _seed_many(seeded, 90, today)
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    window = MainWindow(theme, Services.build(seeded, settings))
+    try:
+        page = _activity_page(window)
+        drawn = len(page.findChildren(ActivityRow))
+        assert drawn == _PAGE_ROWS
+
+        text = " ".join(
+            label.text() for label in page.findChildren(QLabel) if label.text()
+        )
+        assert f"Showing {_PAGE_ROWS} of" in text
+
+        more = next(
+            button
+            for button in page.findChildren(QPushButton)
+            if button.text().startswith("Show ") and "more" in button.text()
+        )
+        more.click()
+        assert len(page.findChildren(ActivityRow)) == _PAGE_ROWS * 2
+    finally:
+        _destroy(window, qt_app)
+
+
+def test_a_narrowed_feed_starts_from_the_first_page_again(
+    qt_app, seeded: DataContext, settings: SettingsService, today: date
+) -> None:
+    from pulse.ui.pages.activity_page import _PAGE_ROWS
+
+    _seed_many(seeded, 90, today)
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    window = MainWindow(theme, Services.build(seeded, settings))
+    try:
+        page = _activity_page(window)
+        page._show_more()  # noqa: SLF001
+        assert len(page.findChildren(ActivityRow)) == _PAGE_ROWS * 2
+
+        page._on_search("Session 1")  # noqa: SLF001
+        assert page._shown == _PAGE_ROWS  # noqa: SLF001
+    finally:
+        _destroy(window, qt_app)
+
+
+def test_a_page_is_not_redrawn_when_nothing_has_been_written(
+    window: MainWindow,
+) -> None:
+    """Coming back to a page nobody has written to re-reads nothing.
+
+    Reading and rebuilding a page costs real time on a long history, and the
+    feed cannot have changed if the database has not.
+    """
+    page = _activity_page(window)
+    rows = page.findChildren(ActivityRow)
+    assert rows
+
+    window.navigate("command_center")
+    window.navigate("activity")
+    assert page.findChildren(ActivityRow)[0] is rows[0]
+
+
+def test_a_page_is_redrawn_once_something_is_written(
+    window: MainWindow, seeded: DataContext, today: date
+) -> None:
+    page = _activity_page(window)
+    before = [row.activity.title for row in page.findChildren(ActivityRow)]
+
+    seeded.activities.add(
+        Activity(
+            title="Written while away",
+            activity_type="walk",
+            occurred_on=today,
+            duration_minutes=20,
+        )
+    )
+    window.navigate("command_center")
+    window.navigate("activity")
+
+    titles = [row.activity.title for row in page.findChildren(ActivityRow)]
+    assert "Written while away" in titles
+    assert titles != before

@@ -115,7 +115,11 @@ class AnalyticsPage(BasePage):
     # ----------------------------------------------------------- shell hooks
 
     def on_show(self) -> None:
-        self.reload()
+        # Redrawing the charts is real work once there are years of records, and
+        # coming back to a page nobody has written to since is the common
+        # case, so it is only redrawn when something has changed.
+        if self.records_changed_since_drawn(self._services.data.db.revision):
+            self.reload()
 
     def reload(self) -> None:
         self._overview = self._services.analytics.overview(grain=self._grain)
@@ -125,6 +129,7 @@ class AnalyticsPage(BasePage):
         self._report = self._services.reports.build(weeks_back=self._weeks_back)
         self._fill_weeks()
         self._render(self._overview)
+        self.mark_drawn(self._services.data.db.revision)
 
     # -------------------------------------------------------------- scaffold
 

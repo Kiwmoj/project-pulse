@@ -35,12 +35,19 @@ class FlowLayout(QLayout):
         self._items: list[QLayoutItem] = []
         self._h_spacing = horizontal_spacing
         self._v_spacing = vertical_spacing
+        # Qt asks for the height at a given width over and over while a page
+        # lays out - tens of thousands of times on a long page - and working
+        # it out means walking every item. The answers are kept per width
+        # until something changes, which Qt announces through invalidate().
+        # A handful of widths come up in practice, so the map stays tiny.
+        self._measured: dict[int, int] = {}
         self.setContentsMargins(margin, margin, margin, margin)
 
     # ------------------------------------------------------- QLayout plumbing
 
     def addItem(self, item: QLayoutItem) -> None:  # noqa: N802 - Qt naming
         self._items.append(item)
+        self._measured.clear()
 
     def count(self) -> int:
         return len(self._items)
@@ -52,6 +59,7 @@ class FlowLayout(QLayout):
 
     def takeAt(self, index: int) -> QLayoutItem | None:  # noqa: N802 - Qt naming
         if 0 <= index < len(self._items):
+            self._measured.clear()
             return self._items.pop(index)
         return None
 
@@ -64,8 +72,18 @@ class FlowLayout(QLayout):
     def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt naming
         return True
 
+    def invalidate(self) -> None:  # noqa: N802 - Qt naming
+        """Qt says something changed, so the measurements no longer hold."""
+        self._measured.clear()
+        super().invalidate()
+
     def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt naming
-        return self._arrange(QRect(0, 0, width, 0), apply=False)
+        known = self._measured.get(width)
+        if known is not None:
+            return known
+        height = self._arrange(QRect(0, 0, width, 0), apply=False)
+        self._measured[width] = height
+        return height
 
     def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt naming
         super().setGeometry(rect)
@@ -152,8 +170,11 @@ class FlowRow(QWidget):
         return widget
 
     def add_widgets(self, widgets: Iterable[QWidget]) -> None:
+        """Append several controls, measuring the row once at the end."""
         for widget in widgets:
-            self.add_widget(widget)
+            widget.setParent(self)
+            self._flow.addWidget(widget)
+        self._resync()
 
     def yield_width_to_neighbours(self) -> None:
         """Treat the single-line width as a ceiling rather than a claim.

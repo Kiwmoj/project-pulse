@@ -110,6 +110,10 @@ class AchievementsPage(BasePage):
     # ----------------------------------------------------------- shell hooks
 
     def on_show(self) -> None:
+        # Always, unlike the other pages: opening this page is what reviews
+        # the records and unlocks what they have earned, and what was just
+        # earned is announced on that visit only. Skipping the re-read would
+        # leave yesterday's news on the screen.
         self.reload()
 
     def reload(self) -> None:

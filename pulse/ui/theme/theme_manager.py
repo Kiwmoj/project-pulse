@@ -112,7 +112,12 @@ class ThemeManager(QObject):
     # ------------------------------------------------------------------ icons
 
     def color_for_role(self, role: str) -> str:
-        colors = self.colors
+        return self.role_color(self._theme, role)
+
+    @staticmethod
+    def role_color(theme: object, role: str) -> str:
+        """The colour a role names, for a theme that may not be the active one."""
+        colors = theme.colors  # type: ignore[attr-defined]
         mapping = {
             "primary": colors.text_primary,
             "secondary": colors.text_secondary,

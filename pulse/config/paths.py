@@ -8,6 +8,7 @@ setting the ``PULSE_DATA_DIR`` environment variable.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from pulse.config.constants import (
@@ -17,8 +18,23 @@ from pulse.config.constants import (
     LOG_FILENAME,
 )
 
+def _package_root() -> Path:
+    """Where the read-only resources that ship with Pulse are.
+
+    Running from the source tree that is the ``pulse`` package itself. In a
+    PyInstaller build the Python files are inside the executable and the
+    assets are unpacked beside it, under the folder PyInstaller reports in
+    ``sys._MEIPASS``; ``__file__`` points into the archive there and cannot
+    be used to find them.
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and bundle:
+        return Path(bundle) / "pulse"
+    return Path(__file__).resolve().parent.parent
+
+
 #: Directory of the installed ``pulse`` package (read-only resources).
-PACKAGE_ROOT: Path = Path(__file__).resolve().parent.parent
+PACKAGE_ROOT: Path = _package_root()
 ASSETS_DIR: Path = PACKAGE_ROOT / "assets"
 ICONS_DIR: Path = ASSETS_DIR / "icons"
 

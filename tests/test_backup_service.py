@@ -18,7 +18,7 @@ import pytest
 from pulse.core.errors import PulseError
 from pulse.data.context import DataContext
 from pulse.data.migrations import TARGET_SCHEMA_VERSION
-from pulse.data.models import Activity, JournalEntry
+from pulse.data.models import Activity, JournalEntry, UserProfile
 from pulse.services.backup_service import FORMAT_NAME, BackupService
 
 TODAY = date(2026, 3, 11)
@@ -277,3 +277,91 @@ def test_exporting_a_table_that_does_not_exist_says_so(
         backups.table_csv("dream_journal")
 
     assert "no 'dream_journal' table" in str(caught.value)
+
+
+def test_a_backup_interrupted_half_way_leaves_no_usable_file(
+    stored: DataContext, tmp_path: Path
+) -> None:
+    """An interrupted write must not look like a finished backup.
+
+    The file is written beside the target as .part and only renamed once it
+    is complete, so a backup that was cut short is never offered for a
+    restore - a half-written one would quietly lose records.
+    """
+    service = BackupService(stored)
+    target = tmp_path / "interrupted.json"
+    half = target.with_name(target.name + ".part")
+    half.write_text('{"format": "pulse-backup", "tables": {', encoding="utf-8")
+
+    assert not target.exists()
+    with pytest.raises(PulseError):
+        service.read_plan(half)
+
+    summary = service.write_backup(target)
+    assert target.is_file()
+    assert summary.schema_version == stored.db.schema_version
+    assert service.read_plan(target).summary.schema_version == summary.schema_version
+    assert not half.exists(), "the part file is renamed, not left beside it"
+
+
+def test_deleting_the_records_keeps_who_you_are(
+    stored: DataContext, tmp_path: Path
+) -> None:
+    """A deletion of the records removes what was recorded and nothing else."""
+    _activity(stored)
+    stored.journal.add(JournalEntry(entry_date=TODAY, body="Good run."))
+    stored.profiles.save(UserProfile(display_name="Alex Carter"))
+    service = BackupService(stored)
+
+    plan = service.erase_plan("records")
+    assert plan.total > 0
+    assert "user_profiles" not in plan.tables
+    assert "user_settings" not in plan.tables
+
+    result = service.erase("records", folder=tmp_path)
+    assert result.total == plan.total
+    assert stored.db.row_count("activities") == 0
+    assert stored.db.row_count("user_profiles") == 1
+    assert stored.db.integrity_check() is True
+    assert stored.db.schema_version == TARGET_SCHEMA_VERSION
+
+
+def test_deleting_everything_leaves_a_database_that_still_works(
+    stored: DataContext, tmp_path: Path
+) -> None:
+    _activity(stored)
+    stored.profiles.save(UserProfile(display_name="Alex Carter"))
+    service = BackupService(stored)
+
+    result = service.erase("everything", folder=tmp_path)
+
+    assert result.total > 0
+    assert stored.db.row_count("user_profiles") == 0
+    assert stored.db.integrity_check() is True
+    assert stored.db.schema_version == TARGET_SCHEMA_VERSION
+    # Still usable: a record written after the deletion is stored normally.
+    _activity(stored, title="A fresh start")
+    assert stored.db.row_count("activities") == 1
+
+
+def test_a_deletion_can_be_put_back_from_the_copy_it_writes(
+    stored: DataContext, tmp_path: Path
+) -> None:
+    """Nothing is lost for good: the copy written first restores all of it."""
+    _activity(stored)
+    stored.journal.add(JournalEntry(entry_date=TODAY, body="Good run."))
+    service = BackupService(stored)
+    before = service.table_counts()
+
+    result = service.erase("records", folder=tmp_path)
+    assert result.safety_copy.is_file()
+    assert sum(service.table_counts().values()) < sum(before.values())
+
+    service.restore(result.safety_copy)
+    assert service.table_counts() == before
+
+
+def test_an_unknown_deletion_scope_is_refused(stored: DataContext) -> None:
+    service = BackupService(stored)
+    with pytest.raises(PulseError):
+        service.erase_plan("the lot")

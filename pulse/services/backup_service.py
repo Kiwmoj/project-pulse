@@ -38,6 +38,12 @@ FORMAT_NAME: Final[str] = "pulse-backup"
 FORMAT_VERSION: Final[int] = 1
 #: Tables that hold nothing worth restoring.
 SKIPPED_TABLES: Final[frozenset[str]] = frozenset({"schema_migrations"})
+#: Who the student is and how they set Pulse up, as opposed to what they
+#: recorded. Deleting the records leaves these alone; deleting everything
+#: takes them too, which returns Pulse to the state of a first start.
+IDENTITY_TABLES: Final[frozenset[str]] = frozenset({"user_profiles", "user_settings"})
+#: What "Delete" can be asked to remove.
+ERASE_SCOPES: Final[tuple[str, ...]] = ("records", "everything")
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +114,35 @@ class RestorePlan:
             + "; and ".join(parts)
             + ". Those would not be restored."
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ErasePlan:
+    """What a deletion would remove, worked out before anything is removed."""
+
+    scope: str
+    counts: dict[str, int]
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    @property
+    def tables(self) -> tuple[str, ...]:
+        return tuple(sorted(name for name, count in self.counts.items() if count))
+
+
+@dataclass(frozen=True, slots=True)
+class EraseResult:
+    """What a deletion actually removed, and where the copy of it went."""
+
+    scope: str
+    deleted: dict[str, int]
+    safety_copy: Path
+
+    @property
+    def total(self) -> int:
+        return sum(self.deleted.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,20 +358,82 @@ class BackupService:
             skipped_columns=plan.unknown_columns,
         )
 
-    def write_safety_copy(self, folder: Path | None = None) -> Path:
+    def write_safety_copy(
+        self, folder: Path | None = None, *, prefix: str = "pulse-before-restore"
+    ) -> Path:
         """Copy the current records somewhere safe before anything replaces them."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         database_path = self._data.db.path
         if folder is None:
-            folder = (
-                Path(database_path).parent / "backups"
-                if not self._data.db.is_memory
-                else Path.home() / "Documents"
-            )
+            if self._data.db.is_memory:
+                # A database held in memory has no folder of its own, and
+                # guessing one would scatter copies of somebody's records
+                # through their documents. The caller must say where.
+                raise PulseError(
+                    "Pulse needs a folder to write the copy into.",
+                    detail="this database is held in memory and has no folder",
+                )
+            folder = Path(database_path).parent / "backups"
         folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"pulse-before-restore-{stamp}.json"
+        target = folder / f"{prefix}-{stamp}.json"
         self.write_backup(target)
         return target
+
+    # ---------------------------------------------------------------- erasing
+
+    def erase_tables(self, scope: str) -> tuple[str, ...]:
+        """The tables a deletion of this scope would empty."""
+        if scope not in ERASE_SCOPES:
+            raise PulseError(f"Pulse does not know how to delete '{scope}'.")
+        names = [
+            name
+            for name in sorted(self._data.db.table_names())
+            if name not in SKIPPED_TABLES
+        ]
+        if scope == "records":
+            return tuple(name for name in names if name not in IDENTITY_TABLES)
+        return tuple(names)
+
+    def erase_plan(self, scope: str = "records") -> ErasePlan:
+        """Count what deleting would remove. Nothing is written."""
+        counts = {
+            name: self._data.db.row_count(name) for name in self.erase_tables(scope)
+        }
+        return ErasePlan(scope=scope, counts=counts)
+
+    def erase(self, scope: str = "records", *, folder: Path | None = None) -> EraseResult:
+        """Delete the stored records, after copying them to a file first.
+
+        A student is entitled to remove what they have recorded, and that is
+        the whole point of this; but "delete everything" typed in a moment of
+        frustration should not be the end of four years of training. A full
+        backup is written first and its path is returned, so the deletion is
+        always one restore away from being undone, and the deletion itself is
+        one transaction: it happens completely or not at all.
+        """
+        plan = self.erase_plan(scope)
+        safety = self.write_safety_copy(folder, prefix="pulse-before-delete")
+
+        with self._data.db.transaction():
+            # The tables point at each other, and emptying them one by one in
+            # alphabetical order would break those references half-way
+            # through; deferring the check to the end of the transaction lets
+            # the whole deletion stand or fall together.
+            self._data.db.execute("PRAGMA defer_foreign_keys = ON")
+            for name in plan.tables:
+                self._data.db.execute(f"DELETE FROM {name}")  # noqa: S608
+        # What was counted before the deletion, not what each statement
+        # reported: removing an activity already takes the sets and the
+        # experience recorded against it, so the later statements find
+        # nothing left to delete and would under-report what went.
+        deleted = {name: count for name, count in plan.counts.items() if count}
+        logger.info(
+            "Deleted %s records from %s tables (%s)",
+            sum(deleted.values()),
+            len(deleted),
+            scope,
+        )
+        return EraseResult(scope=scope, deleted=deleted, safety_copy=safety)
 
     # ----------------------------------------------------------------- export
 

@@ -85,21 +85,22 @@ class CategoryChip(QFrame):
         self._restyle()
 
     def _restyle(self) -> None:
-        """Tint the pill from the category hue at a fixed, readable strength."""
-        hue = QColor(self._theme.color_for_role(self._role))
-        fill = QColor(hue)
-        fill.setAlpha(_TINT_ALPHA)
-        line = QColor(hue)
-        line.setAlpha(_BORDER_ALPHA)
-        radius = self._theme.metrics.radius_sm
-        self.setStyleSheet(
-            f"#CategoryChip {{ background-color: rgba({fill.red()},{fill.green()},"
-            f"{fill.blue()},{fill.alphaF():.3f}); border: 1px solid rgba({line.red()},"
-            f"{line.green()},{line.blue()},{line.alphaF():.3f}); "
-            f"border-radius: {radius}px; }}"
-            f"#ChipText {{ color: {hue.name()}; font-size: "
-            f"{self._theme.metrics.type_scale.micro}px; font-weight: 600; }}"
-        )
+        """Say which hue this chip is; the application sheet does the rest.
+
+        The tint used to be a stylesheet set on the chip itself. Qt rebuilds
+        the style for a widget and its children whenever one is set, and the
+        activity feed draws a chip per row, so a long list paid that cost
+        over and over. The rules for every role are in the application sheet
+        now, and the chip only carries the name of its own.
+        """
+        if self.property("role") != self._role:
+            self.setProperty("role", self._role)
+            # A property a selector reads is only picked up on a re-polish.
+            style = self.style()
+            style.unpolish(self)
+            style.polish(self)
+            self._label.style().unpolish(self._label)
+            self._label.style().polish(self._label)
 
 
 class FilterChip(QPushButton):

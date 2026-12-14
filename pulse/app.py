@@ -14,6 +14,7 @@ leaving a half-built window on screen.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Sequence
 
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -146,13 +147,26 @@ class PulseApplication:
     def _show_startup_error(self, error: PulseError) -> None:
         detail = f"\n\nDetail: {error.detail}" if error.detail else ""
         location = f"\n\nLog file:\n{self.config.log_path}"
+        # Telling a student only that it failed leaves them with nothing to
+        # do. Their records are in one file and nothing here has deleted it,
+        # so the two things that can actually help are named: where the file
+        # is, and the backups folder a restore would read from.
+        database = f"\n\nYour records are stored in:\n{self.config.database_path}"
+        backups = Path(self.config.database_path).parent / "backups"
+        recovery = (
+            "\n\nNothing has been deleted. If this file is damaged, move it "
+            "somewhere safe and start Pulse again to begin a new one, then "
+            "use Settings - Your data - Restore from a backup."
+        )
+        if backups.exists():
+            recovery += f"\n\nBackups Pulse has written are in:\n{backups}"
         if QApplication.instance() is None:  # pragma: no cover - no GUI available
-            print(f"{error.message}{detail}", file=sys.stderr)
+            print(f"{error.message}{detail}{database}{recovery}", file=sys.stderr)
             return
         QMessageBox.critical(
             None,
             f"{APP_DISPLAY_NAME} could not start",
-            f"{error.message}{detail}{location}",
+            f"{error.message}{detail}{database}{recovery}{location}",
         )
 
     def _report_unexpected_error(self, error: BaseException) -> None:

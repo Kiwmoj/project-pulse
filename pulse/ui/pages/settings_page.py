@@ -29,7 +29,7 @@ from pulse.config.constants import APP_PHASE, APP_VERSION
 from pulse.core.errors import PulseError
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
-from pulse.services.backup_service import BackupService, RestorePlan
+from pulse.services.backup_service import BackupService, ErasePlan, RestorePlan
 from pulse.services.settings_service import WEEK_START_CHOICES, SettingsService
 from pulse.ui.export import write_text
 from pulse.ui.navigation import NAV_PAGES, PageSpec
@@ -41,6 +41,7 @@ from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.labels import caption, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import divider, hbox, sync_height_for_width, vbox
 from pulse.ui.widgets.section import PageHeader
+from pulse.ui.dialogs.confirm import confirm
 from pulse.ui.pages.base_page import BasePage
 
 logger = get_logger(__name__)
@@ -425,6 +426,37 @@ class SettingsPage(BasePage):
         export_row.add_widgets([self._table_combo, export])
         card.add_widget(export_row)
 
+        card.add_widget(divider(parent=card))
+        card.add_widget(
+            secondary(
+                "Delete what is stored. Pulse writes a backup of everything "
+                "first and tells you where it is, so a deletion can be put "
+                "back from Restore above - there is nowhere else it is kept.",
+                parent=card,
+                wrap=True,
+            )
+        )
+        delete_row = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=card)
+        delete_records = QPushButton("Delete my records", card)
+        delete_records.setObjectName("DangerGhostButton")
+        delete_records.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_records.setToolTip(
+            "Removes everything you have recorded. Your name and your "
+            "preferences stay."
+        )
+        delete_records.clicked.connect(lambda: self._delete_data("records"))
+
+        delete_all = QPushButton("Delete everything", card)
+        delete_all.setObjectName("DangerGhostButton")
+        delete_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_all.setToolTip(
+            "Removes your records, your name and your preferences, leaving "
+            "Pulse as it was on the first start."
+        )
+        delete_all.clicked.connect(lambda: self._delete_data("everything"))
+        delete_row.add_widgets([delete_records, delete_all])
+        card.add_widget(delete_row)
+
         self._data_status = caption("", parent=card, wrap=True)
         card.add_widget(self._data_status)
         return card
@@ -536,6 +568,61 @@ class SettingsPage(BasePage):
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    def _delete_data(self, scope: str) -> None:
+        """Remove what is stored, after a backup and a plain warning."""
+        plan = self._backups.erase_plan(scope)
+        if plan.total == 0:
+            self._data_status.setText("There is nothing stored to delete.")
+            return
+        if not self._confirm_delete(plan):
+            self._data_status.setText("Nothing was deleted.")
+            return
+
+        try:
+            result = self._backups.erase(scope)
+        except PulseError as error:
+            self._data_status.setText(error.message)
+            QMessageBox.critical(self, "Nothing was deleted", error.message)
+            return
+
+        note = (
+            f"Deleted {result.total} record{'' if result.total == 1 else 's'}. "
+            f"A copy of them was written to {result.safety_copy}."
+        )
+        self._refresh_storage()
+        self._fill_tables()
+        self._data_status.setText(note)
+        QMessageBox.information(self, "Deleted", note)
+        self.data_restored.emit()
+        self.preferences_changed.emit()
+
+    def _confirm_delete(self, plan: ErasePlan) -> bool:
+        """Say what goes, and what it would take to get it back."""
+        listed = ", ".join(
+            f"{plan.counts[name]} {name.replace('_', ' ')}" for name in plan.tables
+        )
+        what = (
+            "everything stored, including your name and your preferences"
+            if plan.scope == "everything"
+            else "everything you have recorded"
+        )
+        lines = [
+            f"This deletes {what}: {plan.total} record"
+            f"{'' if plan.total == 1 else 's'} in all.",
+            "",
+            listed,
+            "",
+            "A backup of all of it is written first, and Pulse will tell you "
+            "where. After that the only way back is Restore from a backup.",
+        ]
+        return confirm(
+            self.theme,
+            title="Delete this data?",
+            question="\n".join(lines),
+            confirm_text="Delete",
+            parent=self,
+        )
 
     def _export_table(self) -> None:
         table = self._table_combo.currentData()

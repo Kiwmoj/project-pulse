@@ -89,6 +89,14 @@ class QuestDialog(PulseDialog):
         self._metric = QComboBox(self)
         for label, key in METRIC_CHOICES:
             self._metric.addItem(label, key)
+        # A combo asks for the width of its longest option, and "Kinds of
+        # activity never tried before" is long enough to make this dialog
+        # 800 pixels wide beside the target field. It asks for a sensible
+        # width instead; the popup still shows every option in full.
+        self._metric.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._metric.setMinimumContentsLength(22)
         self._metric.currentIndexChanged.connect(self._sync_metric)
 
         self._target = QSpinBox(self)

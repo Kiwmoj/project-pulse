@@ -14,12 +14,33 @@ from __future__ import annotations
 from dataclasses import asdict
 from string import Template
 
+from PySide6.QtGui import QColor
+
 from pulse.config.paths import icon_file
 from pulse.core.errors import ConfigurationError
 from pulse.ui.theme.qss import SHEETS, combined
 from pulse.ui.theme.tokens import Metrics, Theme
 
-__all__ = ["SHEETS", "build_stylesheet", "style_values"]
+__all__ = ["SHEETS", "build_stylesheet", "chip_rules", "style_values"]
+
+#: How strongly a category chip is tinted with its own hue.
+TINT_ALPHA = 38
+BORDER_ALPHA = 90
+#: The colour roles a category chip can carry, as the catalogue uses them.
+CHIP_ROLES = (
+    "accent",
+    "success",
+    "warning",
+    "danger",
+    "violet",
+    "hue_blue",
+    "hue_violet",
+    "hue_green",
+    "hue_amber",
+    "hue_rose",
+    "hue_teal",
+    "hue_slate",
+)
 
 
 def style_values(theme: Theme, metrics: Metrics) -> dict[str, object]:
@@ -39,6 +60,38 @@ def style_values(theme: Theme, metrics: Metrics) -> dict[str, object]:
     return values
 
 
+def chip_rules(theme: Theme, metrics: Metrics) -> str:
+    """One rule per category colour, rendered into the application sheet.
+
+    A chip used to carry its own stylesheet, worked out from its hue when it
+    was built. Setting a stylesheet on a widget makes Qt rebuild the style
+    for that widget and its children, and a feed draws one chip per row, so
+    a long list paid for it over and over. The colours are finite and known
+    here, so the rules are written once per theme and a chip only says which
+    role it is.
+    """
+    from pulse.ui.theme.theme_manager import ThemeManager  # circular at import time
+
+    lines = []
+    for role in CHIP_ROLES:
+        hue = QColor(ThemeManager.role_color(theme, role))
+        fill = QColor(hue)
+        fill.setAlpha(TINT_ALPHA)
+        line = QColor(hue)
+        line.setAlpha(BORDER_ALPHA)
+        lines.append(
+            f'#CategoryChip[role="{role}"] {{ background-color: rgba('
+            f"{fill.red()},{fill.green()},{fill.blue()},{fill.alphaF():.3f}); "
+            f"border: 1px solid rgba({line.red()},{line.green()},{line.blue()},"
+            f"{line.alphaF():.3f}); border-radius: {metrics.radius_sm}px; }}"
+        )
+        lines.append(
+            f'#CategoryChip[role="{role}"] #ChipText {{ color: {hue.name()}; '
+            f"font-size: {metrics.type_scale.micro}px; font-weight: 600; }}"
+        )
+    return "\n".join(lines)
+
+
 def build_stylesheet(theme: Theme, metrics: Metrics) -> str:
     """Render the whole stylesheet for a theme/density combination.
 
@@ -48,7 +101,7 @@ def build_stylesheet(theme: Theme, metrics: Metrics) -> str:
     """
     values = style_values(theme, metrics)
     try:
-        return Template(combined()).substitute(values)
+        return Template(combined()).substitute(values) + "\n" + chip_rules(theme, metrics)
     except KeyError as exc:
         raise ConfigurationError(
             "The interface stylesheet refers to a design token that does not exist.",

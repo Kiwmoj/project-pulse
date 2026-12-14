@@ -13,14 +13,42 @@ and **Analytics**, the patterns across weeks and months.
 Pulse runs entirely on the machine it is installed on. It opens no network
 connections and every record stays in a local SQLite file.
 
+**Version 1.0.0.** It ships as a Windows application built with PyInstaller,
+or runs from the source. What it cannot do is written down rather than left
+to be discovered: see [Known limitations](#known-limitations).
+
 ---
 
 ## Running it on Windows 10 / 11
 
-### Quickest route
+Full instructions, including how to build the executable: **[docs/installation.md](docs/installation.md)**.
+A guide to using Pulse: **[docs/user-guide.md](docs/user-guide.md)**.
+
+### From a build
+
+Copy the **`PULSE`** folder somewhere you will keep it and double-click
+**`PULSE.exe`**. Nothing is installed and nothing writable is kept in that
+folder, so replacing it with a newer build leaves every record in place.
+
+### From the source
 
 Double-click **`run_pulse.bat`**. On first run it creates a `.venv`, installs
 the dependencies and starts the application; afterwards it just starts it.
+
+### Building the Windows application
+
+```powershell
+python -m pip install pyinstaller
+python tools/build_windows.py
+```
+
+`tools/build_windows.py` renders `pulse/assets/pulse.ico` from the brand mark,
+writes the version resource from `APP_VERSION`, and runs PyInstaller over
+`pulse.spec`. The result is `dist\PULSE\PULSE.exe` with its libraries beside
+it, about 170 MB. The spec carries `pulse/assets` into the bundle and
+`pulse.config.paths` reads them from there when the application is frozen;
+the database and the logs stay in `%LOCALAPPDATA%\Pulse` either way, so no
+student record is ever written inside the installation folder.
 
 ### Manual route
 
@@ -351,6 +379,16 @@ and a table or column the file holds that this build does not is named in the
 confirmation before you agree to anything. Any table can also be exported as
 CSV, exactly as its rows are stored.
 
+**Deleting is a control, not an accident.** *Delete my records* removes
+everything recorded and keeps the student's name and preferences; *Delete
+everything* takes those too and leaves the database as it was on a first
+start. Both count what will go, say so in the question, write a full backup
+to `%LOCALAPPDATA%\Pulse\backups\` first and name the file afterwards, and
+run as one transaction with foreign keys deferred, so the deletion happens
+completely or not at all. The schema is left intact: Pulse still works, and
+the deletion can be undone from *Restore from a backup* - the only copy that
+exists, because there is nowhere else anything is kept.
+
 ### Journal
 The one place in Pulse where the records are prose rather than numbers, and
 the rules follow from that: **nothing is ever written on the student's
@@ -572,7 +610,7 @@ pulse/
 │   ├── analytics_service.py    the trends, distribution and progressions charted
 │   ├── journey_service.py      the chronological record, and personal bests
 │   ├── report_service.py       the weekly report, and its CSV
-│   ├── backup_service.py       JSON backup, safe restore, CSV export
+│   ├── backup_service.py       JSON backup, safe restore, deletion, CSV export
 │   ├── recommendation_service.py  the rules behind suggested activities
 │   ├── search_service.py       header search over the records that exist
 │   └── settings_service.py     typed, validated preferences
@@ -585,16 +623,113 @@ pulse/
 │   ├── dialogs/                custom dialogs, form fields, confirmation
 │   └── pages/                  Command Center, Activity, My Schedule,
 │                               Training, Achievements, modules, Settings
-└── assets/icons/               SVG icon set and brand mark
+│   └── export/                 PDF and text file writing
+└── assets/
+    ├── icons/                  SVG icon set and brand mark
+    └── pulse.ico               the Windows application icon, built from it
 
+docs/
+├── installation.md             installing, building, where things are kept
+└── user-guide.md               using Pulse, page by page
+tools/
+├── build_windows.py            icon, version resource, PyInstaller
+└── make_icon.py                renders pulse.ico from the brand mark
 tests/                          automated tests (pytest)
+pulse.spec                      the PyInstaller build
 requirements.txt
 pyproject.toml
 run_pulse.bat
 ```
 
-Roughly 25,800 lines of Python across 135 modules, plus 9,400 lines of
-tests in 27 test modules.
+Roughly 30,928 lines of Python across 147 modules, plus 13,136 lines of
+tests in 36 files.
+
+---
+
+## Privacy
+
+Pulse is built for school students, so the privacy properties are
+architectural rather than promised:
+
+* **It has no network code at all.** No HTTP client, no socket, no telemetry,
+  no update check - the dependency list is PySide6, Pydantic and PyQtGraph.
+  An acceptance check drives the window with `socket.socket` replaced by one
+  that raises, and nothing calls it.
+* **There is no account.** Nothing to sign up for, no password, no email
+  address. The only thing Pulse asks for is a display name, for the greeting.
+* **Nothing is shared.** No schedule is published, there is no leaderboard,
+  and nothing compares one student with another anywhere in the application.
+* **Nothing is collected that is not used.** Every stored field is something
+  the student entered to make a feature work. (The `user_profiles` table
+  carries `grade_level` and `birth_year` columns from the first migration
+  that no part of the application reads or writes; the migration chain is
+  append-only, so they stay in the schema and stay empty.)
+* **Exports go where you choose**, as files you can read, and deleting is a
+  control you drive - see *Your data* above.
+* **Notifications are not implemented**, so nothing is pushed at a student
+  and there is no permission for anything to ask for.
+
+---
+
+## Performance
+
+Measured on a four-year sample history - 2,111 activities, 588 focus
+sessions, 146 journal entries - on an ordinary laptop:
+
+| | Before Phase 7 | Now |
+| --- | --- | --- |
+| Build the window | 5.6 s | 0.63 s |
+| Open the Activity page | 8.3 s | 1.2 s |
+| Return to a page nothing was written to | ~1.7 s | ~0.38 s |
+
+Three changes did it, and each is a rule worth keeping:
+
+* **Pages are built when they are first asked for**, not all ten at start-up.
+* **A long feed is drawn a page at a time** - 40 rows, then *Show more*,
+  capped at 400 with the filters pointed to. Every row is two dozen widgets,
+  and nobody reads a thousand of them.
+* **A page is not redrawn when nothing has been written.** The database
+  counts the statements that change it; a page records the count it drew from
+  and skips the re-read if it has not moved (the day is checked too, so
+  "Today" cannot go stale overnight). The Achievements page is the exception
+  and always re-reads: opening it is what reviews the records.
+
+Alongside those: the wrapping row caches its height per width instead of
+re-measuring on every one of tens of thousands of layout calls, category
+chips are styled from the application stylesheet rather than carrying one
+each, and the journey view reads the activity table once instead of once per
+session.
+
+---
+
+## Known limitations
+
+Stated plainly, because a build that hides these is not finished:
+
+* **The executable is not code-signed.** Windows SmartScreen will warn the
+  first time it is run. Signing needs a certificate this project does not
+  have.
+* **There is no installer.** Distribution is the `PULSE` folder; it is copied,
+  pinned and deleted by hand.
+* **`synchronous = NORMAL` with write-ahead logging.** A power cut during a
+  write can lose the last transaction or two. It cannot corrupt the database,
+  and nothing silently discards what was committed.
+* **Pulse opens one database at a time and does not watch it.** Two copies of
+  Pulse started on the same file would each work from what they read.
+* **No notifications, no reminders, no hardware integration.** No wearable,
+  no heart-rate monitor, no step count: every figure comes from something the
+  student typed.
+* **The Analytics page's charts are redrawn whole on a filter change.** On the
+  four-year sample that is about 0.4 s; on a normal history it is not
+  noticeable.
+* **The weekly report PDF is rendered by Qt**, so it carries the fonts
+  installed on the machine; it is a plain document rather than a designed one.
+* **English only**, and dates are written in the United Kingdom style.
+* **No automated test drives the packaged executable's window.** The twelve
+  acceptance checks run against the same code the executable is built from;
+  the executable itself was verified by hand - it starts, creates and migrates
+  its database, reports `integrity: ok`, and keeps nothing writable in its own
+  folder.
 
 ---
 
@@ -604,7 +739,7 @@ tests in 27 test modules.
 python -m pytest
 ```
 
-959 tests, all passing, covering:
+983 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -642,6 +777,7 @@ python -m pytest
 | Journal page: writing, editing, milestones, the delete confirmation, every filter | `test_journal_interface.py` |
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
+| Every dialog: modal, cancellable, never taller than the screen, scrolling rather than hiding its buttons, refusing an empty form in words | `test_dialogs.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

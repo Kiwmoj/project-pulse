@@ -12,7 +12,7 @@ APP_NAME: Final[str] = "Pulse"
 APP_DISPLAY_NAME: Final[str] = "PULSE"
 APP_TAGLINE: Final[str] = "Movement, focus and progress."
 APP_ORGANISATION: Final[str] = "Pulse Labs"
-APP_VERSION: Final[str] = "0.1.0"
+APP_VERSION: Final[str] = "1.0.0"
 APP_PHASE: Final[str] = "Phase 1 - Foundation"
 
 DATABASE_FILENAME: Final[str] = "pulse.db"
