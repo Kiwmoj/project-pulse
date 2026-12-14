@@ -23,6 +23,7 @@ to be discovered: see [Known limitations](#known-limitations).
 
 Full instructions, including how to build the executable: **[docs/installation.md](docs/installation.md)**.
 A guide to using Pulse: **[docs/user-guide.md](docs/user-guide.md)**.
+Putting it on the Microsoft Store: **[docs/microsoft-store.md](docs/microsoft-store.md)**.
 Putting it on the Mac App Store: **[docs/mac-app-store.md](docs/mac-app-store.md)**.
 
 ### From a build
@@ -645,6 +646,30 @@ run_pulse.bat
 Roughly 30,928 lines of Python across 147 modules, plus 13,136 lines of
 tests in 36 files.
 
+### The Microsoft Store build
+
+```powershell
+python tools/build_msix.py --pack
+```
+
+`packaging/` holds the MSIX manifest and the 41 tile images Windows asks
+for (`tools/make_store_assets.py` renders them from the brand mark). The
+script fills the manifest in from `pulse/config/constants.py` and the
+identity Partner Center issues, lays the application and the images out in
+`dist/msix`, and packs it - if the Windows SDK is installed, which is the
+one thing this repository cannot provide. Without it the layout folder is
+still complete, and `makeappx pack /d dist\msix /p PULSE.msix` finishes the
+job anywhere the SDK is present. The package does not need signing: Partner
+Center signs it at submission.
+
+**It has never been packed or submitted.** The pieces are tested as far as
+they can be without the SDK - the manifest is valid, every image it names
+exists, the executable is where it says - and `makeappx` has never run on
+them. [docs/microsoft-store.md](docs/microsoft-store.md) carries the rest,
+including the one-off registration fee and the fact that a Store install
+cannot see the records of a plain install (a backup and a restore carry
+them across).
+
 ---
 
 ## macOS
@@ -772,7 +797,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-989 tests, all passing, covering:
+997 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -811,6 +836,7 @@ python -m pytest
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 | Every dialog: modal, cancellable, never taller than the screen, scrolling rather than hiding its buttons, refusing an empty form in words | `test_dialogs.py` |
+| The Store package: the manifest's identity and version, every image it names, the one capability it asks for, identities the Store would refuse | `test_packaging.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

@@ -14,3 +14,5 @@ logs/
 
 # Verification screenshots: build output of a development session, not source.
 shots/
+packaging/store-identity.json
+packaging/*.pfx

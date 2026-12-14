@@ -1,0 +1,15 @@
+{
+  "_comment": [
+    "The four values Partner Center issues once the application's name is",
+    "reserved there. Copy this file to store-identity.json, fill it in from",
+    "Partner Center > your app > Product management > Product identity, and",
+    "tools/build_msix.py will use it. Without it the build still runs and",
+    "produces a package layout with these placeholders, which is enough to",
+    "test the installed application but not to submit it.",
+    "None of this is secret: it is what identifies the listing publicly."
+  ],
+  "identity_name": "00000PublisherName.PULSE",
+  "publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "publisher_display_name": "Your name as it appears on the Store",
+  "short_name": "PULSE"
+}
