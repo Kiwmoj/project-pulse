@@ -649,26 +649,32 @@ tests in 36 files.
 ### The Microsoft Store build
 
 ```powershell
+python tools/fetch_sdk_tools.py     # once: makeappx, without installing the SDK
 python tools/build_msix.py --pack
 ```
 
-`packaging/` holds the MSIX manifest and the 41 tile images Windows asks
-for (`tools/make_store_assets.py` renders them from the brand mark). The
-script fills the manifest in from `pulse/config/constants.py` and the
-identity Partner Center issues, lays the application and the images out in
-`dist/msix`, and packs it - if the Windows SDK is installed, which is the
-one thing this repository cannot provide. Without it the layout folder is
-still complete, and `makeappx pack /d dist\msix /p PULSE.msix` finishes the
-job anywhere the SDK is present. The package does not need signing: Partner
-Center signs it at submission.
+`packaging/` holds the MSIX manifest and the 41 tile images Windows asks for
+(`tools/make_store_assets.py` renders them from the brand mark). The build
+fills the manifest in from `pulse/config/constants.py` and the identity
+Partner Center issues, lays the application and the images out in
+`dist/msix`, and packs that into **`dist/PULSE-1.0.0.msix`, 72 MB, 428
+files** - which is what it did here, with `makeappx` validating the manifest
+on the way through.
 
-**It has never been packed or submitted.** The pieces are tested as far as
-they can be without the SDK - the manifest is valid, every image it names
-exists, the executable is where it says - and `makeappx` has never run on
-them. [docs/microsoft-store.md](docs/microsoft-store.md) carries the rest,
+`fetch_sdk_tools.py` exists because the SDK installer wants administrator
+rights that a school laptop often will not give. It takes `makeappx.exe` and
+`signtool.exe` from Microsoft's own build-tools package (21 MB), checks each
+one's Authenticode signature and throws the lot away if any is not
+Microsoft's, and unpacks them into `.sdk` - nothing installed, nothing
+elevated, nothing on PATH.
+
+The package needs no signing from you: Partner Center signs it at
+submission. **Nothing has been submitted**, and the identity in the package
+is still a placeholder until `packaging/store-identity.json` exists.
+[docs/microsoft-store.md](docs/microsoft-store.md) carries the rest,
 including the one-off registration fee and the fact that a Store install
-cannot see the records of a plain install (a backup and a restore carry
-them across).
+cannot see the records of a plain install (a backup and a restore carry them
+across).
 
 ---
 
@@ -797,7 +803,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-997 tests, all passing, covering:
+998 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |

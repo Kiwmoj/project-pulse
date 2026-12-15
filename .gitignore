@@ -16,3 +16,4 @@ logs/
 shots/
 packaging/store-identity.json
 packaging/*.pfx
+.sdk/

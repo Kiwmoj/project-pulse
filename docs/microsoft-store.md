@@ -11,7 +11,7 @@ the one tool this repository cannot provide.
 | --- | --- |
 | **A Partner Center account** | A **one-off** registration fee - about **19 USD / £12** for an individual, with no yearly renewal. Register at <https://partner.microsoft.com/dashboard>. |
 | **To be 18 or over, or an adult to register** | Microsoft will not register a minor. Someone over 18 registers, and the app is published under their name or their company's. |
-| **The Windows SDK** | For `makeappx.exe`, which packs the package. `winget install Microsoft.WindowsSDK.10.0.26100`, about 1 GB. The free **MSIX Packaging Tool** from the Store can do the same job from the layout folder. |
+| **`makeappx.exe`** | `python tools/fetch_sdk_tools.py` takes it from Microsoft's own build-tools package (21 MB, nothing installed, **no administrator rights**, signatures checked) and puts it in `.sdk`, where the build finds it. Installing the whole SDK with `winget install Microsoft.WindowsSDK.10.0.26100` also works and does need those rights. |
 | **A built application** | `python tools/build_windows.py` - `tools/build_msix.py` runs it for you if `dist\PULSE` is not there yet. |
 
 No code-signing certificate is needed. **Partner Center signs the package
@@ -46,6 +46,7 @@ only for trying the package on your own machine.
 ## 2. Build the package
 
 ```powershell
+python tools/fetch_sdk_tools.py     # once, if makeappx is not already here
 python tools/build_msix.py --pack
 ```
 
@@ -53,9 +54,14 @@ That renders `AppxManifest.xml` from the identity above and the version in
 `pulse/config/constants.py`, lays the application and the 41 tile images out
 in `dist\msix`, and packs it into `dist\PULSE-1.0.0.msix` (about 170 MB).
 
+This has been run: the package built from this repository is 72 MB, holds
+428 files with a block map over all of them, and `makeappx` validated the
+manifest while packing it. What has **not** happened is a submission - the
+identity below is still a placeholder.
+
 Without `--pack` it stops at the layout folder, which the MSIX Packaging
-Tool and Visual Studio both accept - and on any machine with the SDK, one
-command finishes it:
+Tool and Visual Studio both accept, and one command finishes it anywhere
+`makeappx` is present:
 
 ```powershell
 makeappx pack /d dist\msix /p dist\PULSE-1.0.0.msix
@@ -122,17 +128,21 @@ behind.
 
 ## Known gaps between this repository and a submitted package
 
-1. **Nothing has been packed or submitted.** The manifest, the tile images
-   and the build script are written and tested as far as they can be without
-   the SDK - the layout folder is built and verified, every image the
-   manifest names is present, the executable is where it says it is - but
-   `makeappx` has never run on it.
-2. **The identity is a placeholder** until `store-identity.json` exists.
-3. **x64 only.** No ARM64 build, so Pulse would be emulated on an ARM
+1. **The package builds, but nothing has been submitted.** `makeappx` has
+   packed it and accepted the manifest; no upload has been attempted,
+   because that needs an account and a reserved name.
+2. **The identity is a placeholder** until `store-identity.json` exists, so
+   the package that builds today would be refused by Partner Center. That
+   is one file away.
+3. **It has not been installed from the package.** Installing it locally
+   means signing it with a test certificate (`--sign`), which needs a
+   certificate whose subject matches the real publisher - so it is worth
+   doing after step 1, not before.
+4. **x64 only.** No ARM64 build, so Pulse would be emulated on an ARM
    machine. Supporting it means building on or for ARM64 and submitting a
    bundle of both.
-4. **170 MB**, most of it Qt. It is within the Store's limits and large for
-   what it is.
-5. **No accessibility claim**, because no screen-reader testing has been
+5. **72 MB packed** (170 MB on disk), most of it Qt. Within the Store's
+   limits, and large for what it is.
+6. **No accessibility claim**, because no screen-reader testing has been
    done.
-6. **No licence file**, and Partner Center asks who holds the copyright.
+7. **No licence file**, and Partner Center asks who holds the copyright.

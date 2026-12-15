@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -97,14 +98,30 @@ def render_manifest(values: dict[str, str]) -> str:
     )
 
 
+#: Where tools/fetch_sdk_tools.py unpacks the build tools, so packing works
+#: without installing the SDK - which wants administrator rights that a
+#: school laptop often will not give.
+LOCAL_SDK = ROOT / ".sdk" / "pkg" / "bin"
+
+
 def find_sdk_tool(name: str) -> Path | None:
-    """The newest Windows SDK copy of ``name``, if the SDK is installed."""
-    roots = [
+    """The newest copy of ``name``, from the local tools or an installed SDK.
+
+    Looked for in three places, nearest first: the folder PULSE_SDK_BIN
+    names, the build tools unpacked into .sdk by fetch_sdk_tools.py, and a
+    Windows SDK installed on the machine.
+    """
+    override = os.environ.get("PULSE_SDK_BIN")
+    if override and (Path(override) / name).is_file():
+        return Path(override) / name
+
+    found: list[Path] = []
+    if LOCAL_SDK.is_dir():
+        found.extend(LOCAL_SDK.glob(f"*/x64/{name}"))
+    for root in (
         Path(r"C:\Program Files (x86)\Windows Kits\10\bin"),
         Path(r"C:\Program Files\Windows Kits\10\bin"),
-    ]
-    found: list[Path] = []
-    for root in roots:
+    ):
         if root.is_dir():
             found.extend(root.glob(f"*/x64/{name}"))
     return max(found, key=lambda path: path.parent.parent.name) if found else None
@@ -141,9 +158,12 @@ def pack() -> Path:
     makeappx = find_sdk_tool("makeappx.exe")
     if makeappx is None:
         print(
-            "\nThe Windows SDK is not installed, so the layout cannot be packed\n"
-            "here. Install it with:\n\n"
-            "    winget install Microsoft.WindowsSDK.10.0.26100\n\n"
+            "\nmakeappx.exe was not found, so the layout cannot be packed here.\n"
+            "The quickest way to get it needs no administrator rights:\n\n"
+            "    python tools/fetch_sdk_tools.py\n\n"
+            "(or install the whole SDK with\n"
+            "    winget install Microsoft.WindowsSDK.10.0.26100\n"
+            "which does need them).\n\n"
             "then run this again with --pack. The layout folder above is\n"
             "complete either way: the MSIX Packaging Tool and Visual Studio\n"
             "both accept it, and on a machine with the SDK one command packs it:\n\n"

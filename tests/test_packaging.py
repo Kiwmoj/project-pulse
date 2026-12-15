@@ -140,3 +140,19 @@ def test_the_example_identity_is_there_to_be_copied() -> None:
     if not build_msix.IDENTITY_FILE.is_file():
         assert real is False
         assert "00000" in values["identity_name"]
+
+
+def test_the_tools_are_looked_for_where_they_can_actually_be(monkeypatch) -> None:
+    """Packing must not depend on an SDK install the machine may refuse.
+
+    The SDK installer wants administrator rights. The same tools come from
+    Microsoft's build-tools package without any, so the build looks in the
+    local folder first and only then at an installed SDK.
+    """
+    monkeypatch.setenv("PULSE_SDK_BIN", str(Path(__file__).parent))
+    marker = Path(__file__).name
+    assert build_msix.find_sdk_tool(marker) == Path(__file__).parent / marker
+
+    monkeypatch.delenv("PULSE_SDK_BIN")
+    assert build_msix.find_sdk_tool("definitely-not-a-tool.exe") is None
+    assert build_msix.LOCAL_SDK.parts[-3:] == (".sdk", "pkg", "bin")
