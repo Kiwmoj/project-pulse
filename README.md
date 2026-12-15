@@ -17,6 +17,18 @@ connections and every record stays in a local SQLite file.
 or runs from the source. What it cannot do is written down rather than left
 to be discovered: see [Known limitations](#known-limitations).
 
+![The Command Center, showing a week of recorded activity](docs/screenshots/command-center.png)
+
+| | |
+| --- | --- |
+| ![The activity feed](docs/screenshots/activity.png) | ![The analytics studio](docs/screenshots/analytics.png) |
+| **Activity** - everything recorded, newest first, with filters that narrow it rather than hide it | **Analytics** - patterns across weeks and months, counted from the records and never estimated |
+| ![The training library](docs/screenshots/training.png) | ![The Command Center in the Daylight theme](docs/screenshots/command-center-light.png) |
+| **Training** - reusable plans, the treadmill log and the strength lab | **Three themes**, two densities, and the same page in each |
+
+<sub>Every figure in these is counted from the sample records that
+`--seed-demo` writes. `docs/screenshots/` holds the full set.</sub>
+
 ---
 
 ## Running it on Windows 10 / 11
@@ -862,4 +874,8 @@ The suite forces Qt's `offscreen` platform, so it runs with no display.
 
 ## Licence
 
-Not yet determined — this is an internal foundation build.
+[MIT](LICENSE). Use it, change it, learn from it; it comes with no warranty.
+
+The bundled dependencies keep their own licences: PySide6 (LGPL v3),
+Pydantic (MIT) and PyQtGraph (MIT). A packaged build ships the Qt libraries
+unmodified and dynamically linked, which is what the LGPL asks of it.

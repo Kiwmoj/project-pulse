@@ -91,7 +91,7 @@ Packages**, then fill in the rest:
 | **Category** | Health & fitness. |
 | **Age rating** | Answer the IARC questionnaire honestly and it comes out at the lowest rating: no violence, no purchases, no chat, no gambling, no shared user content, no advertising. |
 | **Privacy policy URL** | Required for any app that handles personal information. Pulse keeps what the student types on their own machine and sends nothing anywhere - a one-page statement saying that satisfies it, and the Privacy section of the README can be published as one. |
-| **Screenshots** | At least one, 1366×768 or larger. Take them with ⊞+Shift+S on the running application. |
+| **Screenshots** | At least one, 1366×768 or larger. `docs/screenshots/` holds eight at 2160×1350, taken from the running application on demo records - usable as they are. |
 | **Description, features, support contact** | Yours to write; the README is a fair source. |
 | **Markets and price** | Free, all markets, unless you choose otherwise. |
 | **Accessibility declaration** | Only claim it after testing with a screen reader - Pulse has not been tested with one. |
@@ -145,4 +145,6 @@ behind.
    limits, and large for what it is.
 6. **No accessibility claim**, because no screen-reader testing has been
    done.
-7. **No licence file**, and Partner Center asks who holds the copyright.
+7. **The copyright holder** Partner Center asks for is whoever registers;
+   the repository is MIT-licensed (see `LICENSE`), which licenses the source
+   and says nothing about who publishes the application.

@@ -90,7 +90,7 @@ Then complete the listing in App Store Connect:
 | **Age rating** | 4+. No violence, no purchases, no user-generated content shared anywhere, no gambling. |
 | **Privacy - data collection** | **"Data Not Collected"** for every category. Pulse has no network code at all and no analytics: nothing leaves the Mac. |
 | **Privacy policy URL** | Required even when nothing is collected. A page saying so is enough - the Privacy section of this repository's README can be published as one. |
-| **Screenshots** | 1280×800 or 1440×900, at least one. Take them with ⇧⌘4 then Space on the running application. |
+| **Screenshots** | 1280×800 or 1440×900, at least one. `docs/screenshots/` holds eight from the Windows build; Apple expects a Mac, so retake them there with ⇧⌘4 then Space once it runs. |
 | **Description, keywords, support URL** | Yours to write. The repository's README is a reasonable source for the description; the support URL can be the GitHub issues page. |
 | **Export compliance** | The build already declares `ITSAppUsesNonExemptEncryption = false`, so this is not asked at each upload. Pulse uses no encryption. |
 | **Sign-in information** | Leave empty: there is no account to sign in to. Say so in the review notes. |
@@ -141,8 +141,9 @@ Stated here rather than discovered during review:
    A universal build needs universal Python and universal wheels; Apple
    Silicon-only is an acceptable submission, and Intel Macs are a shrinking
    share, but it is a choice to make deliberately.
-4. **No copyright line and no licence.** The repository has no licence file;
-   App Store Connect asks for a copyright holder.
+4. **The copyright line** App Store Connect asks for is whoever enrols. The
+   source is MIT-licensed (see `LICENSE`); that licenses the code and says
+   nothing about who publishes the application.
 5. **The weekly report PDF uses whatever fonts are installed.** On a Mac
    that means a different face from the Windows build. It is a cosmetic
    difference, not a failure.
