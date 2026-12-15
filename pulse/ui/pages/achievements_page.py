@@ -159,6 +159,7 @@ class AchievementsPage(BasePage):
                 self._spec.title,
                 description=self._spec.subtitle,
                 eyebrow="Progress",
+                shell=self._spec,
                 parent=self,
             )
         )

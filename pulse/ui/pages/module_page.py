@@ -35,6 +35,7 @@ class ModulePage(BasePage):
             spec.title,
             description=spec.subtitle,
             eyebrow="Module",
+            shell=spec,
             parent=self,
         )
         self.add_widget(header)

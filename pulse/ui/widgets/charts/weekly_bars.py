@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QToolTip, QWidget
 
 from pulse.services.dashboard_service import WeeklySummary
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.charts.axis import nice_axis
 
 pg.setConfigOptions(antialias=True)
 
@@ -29,7 +30,6 @@ _HOVER_ALPHA = 225
 #: Height, in minutes, of the marker drawn for a day with nothing recorded.
 _EMPTY_TRACK_FRACTION = 0.015
 #: Headroom above the tallest bar so its value label is not clipped.
-_HEADROOM = 1.18
 
 
 class WeeklyActivityChart(pg.PlotWidget):
@@ -110,9 +110,10 @@ class WeeklyActivityChart(pg.PlotWidget):
             [[(index, bar.label) for index, bar in enumerate(week.bars)]]
         )
         peak = max(week.peak_minutes, 1)
-        plot.setYRange(0, peak * _HEADROOM, padding=0)
+        ticks, bottom, top = nice_axis(peak, whole=True)
+        plot.setYRange(bottom, top, padding=0)
         plot.setXRange(-0.6, len(week.bars) - 0.4, padding=0)
-        plot.getAxis("left").setTicks([self._minute_ticks(peak)])
+        plot.getAxis("left").setTicks([ticks])
 
     def _brushes(self) -> list[QColor]:
         """One brush per bar: today in full accent, the rest dimmed."""
@@ -130,21 +131,16 @@ class WeeklyActivityChart(pg.PlotWidget):
             brushes.append(color)
         return brushes
 
-    @staticmethod
-    def _minute_ticks(peak: int) -> list[tuple[float, str]]:
-        """Three labelled gridlines: zero, half and the week's peak."""
-        if peak <= 1:
-            return [(0, "0")]
-        half = round(peak / 2)
-        values = sorted({0, half, peak})
-        return [(float(value), f"{value}") for value in values]
-
     def _restyle(self) -> None:
         """Re-colour axes and grid for the active theme."""
         colors = self._theme.colors
         scale = self._theme.metrics.type_scale
         plot = self.getPlotItem()
         plot.showGrid(x=False, y=True, alpha=0.22)
+        # The grid belongs behind the data. Left where Qt puts it, a line
+        # is drawn across the bars and reads as a seam in them.
+        for grid_edge in ("left", "bottom"):
+            plot.getAxis(grid_edge).setZValue(-1000)
 
         for edge in ("left", "bottom"):
             axis = plot.getAxis(edge)

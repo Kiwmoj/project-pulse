@@ -94,6 +94,7 @@ class SchedulePage(BasePage):
             self.spec.title,
             eyebrow=self.spec.label,
             description="Lessons, study periods and everything else that repeats each week.",
+            shell=self.spec,
             parent=self,
         )
         add = QPushButton("Add commitment", self)

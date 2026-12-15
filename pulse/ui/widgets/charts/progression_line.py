@@ -18,12 +18,12 @@ from PySide6.QtWidgets import QToolTip, QWidget
 from pulse.core.datetime_utils import format_short_date
 from pulse.services.strength_service import Progression
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.charts.axis import nice_axis
 
 pg.setConfigOptions(antialias=True)
 
 _MARKER_SIZE = 9
 _HOVER_SIZE = 13
-_HEADROOM = 1.16
 #: How close, in index units, the pointer has to be to count as "on" a point.
 _HIT_RADIUS = 0.4
 
@@ -118,9 +118,10 @@ class ProgressionChart(pg.PlotWidget):
         peak = max(ys)
         floor = min(ys)
         span = max(peak - floor, 1.0)
-        plot.setYRange(max(0.0, floor - span * 0.25), peak * _HEADROOM, padding=0)
+        ticks, bottom, top = nice_axis(peak, bottom=max(0.0, floor - span * 0.25))
+        plot.setYRange(bottom, top, padding=0)
         plot.setXRange(-0.4, max(len(progression.points) - 0.6, 0.6), padding=0)
-        plot.getAxis("left").setTicks([self._weight_ticks(floor, peak)])
+        plot.getAxis("left").setTicks([ticks])
 
     @staticmethod
     def _day_ticks(progression: Progression) -> list[tuple[float, str]]:
@@ -131,16 +132,15 @@ class ProgressionChart(pg.PlotWidget):
         wanted = sorted({0, len(points) // 2, len(points) - 1})
         return [(float(index), format_short_date(points[index].day)) for index in wanted]
 
-    @staticmethod
-    def _weight_ticks(floor: float, peak: float) -> list[tuple[float, str]]:
-        values = sorted({round(floor, 1), round((floor + peak) / 2, 1), round(peak, 1)})
-        return [(float(value), f"{value:g}") for value in values]
-
     def _restyle(self) -> None:
         colors = self._theme.colors
         scale = self._theme.metrics.type_scale
         plot = self.getPlotItem()
         plot.showGrid(x=False, y=True, alpha=0.22)
+        # The grid belongs behind the data. Left where Qt puts it, a line
+        # is drawn across the bars and reads as a seam in them.
+        for grid_edge in ("left", "bottom"):
+            plot.getAxis(grid_edge).setZValue(-1000)
 
         for edge in ("left", "bottom"):
             axis = plot.getAxis(edge)

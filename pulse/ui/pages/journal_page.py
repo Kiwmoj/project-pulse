@@ -95,6 +95,7 @@ class JournalPage(BasePage):
             self._spec.title,
             description=self._spec.subtitle,
             eyebrow="Journal",
+            shell=self._spec,
             parent=self,
         )
         write = QPushButton("Write an entry", self)

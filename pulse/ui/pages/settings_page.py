@@ -80,6 +80,7 @@ class SettingsPage(BasePage):
                     "and applied the moment you change them."
                 ),
                 eyebrow="Settings",
+                shell=self._spec,
                 parent=self,
             )
         )

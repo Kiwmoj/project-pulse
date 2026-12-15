@@ -19,11 +19,12 @@ from pulse.data.demo_data import seed_demo_data
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
 from pulse.ui.main_window import MainWindow
-from pulse.ui.navigation import NAV_PAGES
+from pulse.ui.navigation import NAV_PAGES, page_for_key
 from pulse.ui.pages.achievements_page import COLLECTION, QUESTS
 from pulse.ui.pages.study_page import EXAMS_SECTION
 from pulse.ui.widgets.achievement_tile import AchievementTile
 from pulse.ui.widgets.quest_tile import QuestTile
+from pulse.ui.widgets.stat_tile import StatTile
 from pulse.ui.theme.palette import THEMES
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import WrappingLabel
@@ -548,3 +549,57 @@ def test_a_wrapped_label_gives_back_the_height_it_no_longer_needs(qt_app) -> Non
     assert narrow > wide, "the label must release height it no longer needs"
     assert wide >= label.fontMetrics().height()
     label.deleteLater()
+
+
+@pytest.mark.parametrize("page_key", [spec.key for spec in NAV_PAGES])
+def test_a_page_never_prints_what_the_window_already_says(
+    shown_window, qt_app, page_key: str
+) -> None:
+    """The page name belongs on screen once.
+
+    The window's header carries the page's title and its one-line
+    description. A page that prints them again puts the same sentence on
+    screen twice, a few centimetres apart, which is what makes an interface
+    look like a template rather than a page.
+    """
+    shown_window.navigate(page_key)
+    shown_window.resize(1360, 860)
+    _settle(qt_app)
+
+    spec = page_for_key(page_key)
+    page = shown_window.page(page_key)
+    shown = {
+        label.text().strip().casefold()
+        for label in page.findChildren(QLabel)
+        if label.isVisible() and label.text().strip()
+    }
+
+    assert spec.title.casefold() not in shown, f"{page_key} repeats its title"
+    if spec.subtitle:
+        assert spec.subtitle.strip().casefold() not in shown, (
+            f"{page_key} repeats its subtitle"
+        )
+
+
+def test_a_quiet_week_counts_zero_rather_than_shrugging(
+    shown_window, qt_app
+) -> None:
+    """Nothing recorded is a counted zero, not a missing figure.
+
+    Four dashes in a row read as a page that failed to load. The totals are
+    genuinely nought, and saying so is both honest and finished-looking;
+    a dash is kept for figures that do not exist at all, such as an average
+    with nothing to average.
+    """
+    shown_window.navigate("command_center")
+    _settle(qt_app)
+    page = shown_window.page("command_center")
+
+    values = [
+        tile.value_text()
+        for tile in page.findChildren(StatTile)
+        if tile.isVisible()
+    ]
+    assert values, "the dashboard draws no figures at all"
+    assert "-" not in values
+    assert any(value.startswith("0") for value in values)

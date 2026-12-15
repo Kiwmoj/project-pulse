@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QToolTip, QWidget
 from pulse.core.datetime_utils import format_duration
 from pulse.services.treadmill_service import TrendSeries
 from pulse.ui.theme.theme_manager import ThemeManager
+from pulse.ui.widgets.charts.axis import nice_axis
 
 pg.setConfigOptions(antialias=True)
 
@@ -27,7 +28,6 @@ _BAR_WIDTH = 0.6
 _PAST_ALPHA = 170
 _HOVER_ALPHA = 235
 _EMPTY_TRACK_FRACTION = 0.015
-_HEADROOM = 1.18
 
 
 class TrendChart(pg.PlotWidget):
@@ -107,9 +107,10 @@ class TrendChart(pg.PlotWidget):
         plot.getAxis("bottom").setTicks(
             [[(index, point.label) for index, point in enumerate(series.points)]]
         )
-        plot.setYRange(0, peak * _HEADROOM, padding=0)
+        ticks, bottom, top = nice_axis(peak, whole=True)
+        plot.setYRange(bottom, top, padding=0)
         plot.setXRange(-0.6, len(series.points) - 0.4, padding=0)
-        plot.getAxis("left").setTicks([self._minute_ticks(peak)])
+        plot.getAxis("left").setTicks([ticks])
 
     def _brushes(self) -> list[QColor]:
         """The newest period in full accent, the rest dimmed."""
@@ -130,18 +131,15 @@ class TrendChart(pg.PlotWidget):
             brushes.append(color)
         return brushes
 
-    @staticmethod
-    def _minute_ticks(peak: int) -> list[tuple[float, str]]:
-        if peak <= 1:
-            return [(0, "0")]
-        half = round(peak / 2)
-        return [(float(value), f"{value}") for value in sorted({0, half, peak})]
-
     def _restyle(self) -> None:
         colors = self._theme.colors
         scale = self._theme.metrics.type_scale
         plot = self.getPlotItem()
         plot.showGrid(x=False, y=True, alpha=0.22)
+        # The grid belongs behind the data. Left where Qt puts it, a line
+        # is drawn across the bars and reads as a seam in them.
+        for grid_edge in ("left", "bottom"):
+            plot.getAxis(grid_edge).setZValue(-1000)
 
         for edge in ("left", "bottom"):
             axis = plot.getAxis(edge)

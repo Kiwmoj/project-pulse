@@ -197,6 +197,7 @@ class TrainingPage(BasePage):
             self.spec.title,
             eyebrow=self.spec.label,
             description="Reusable plans you can start whenever your week allows.",
+            shell=self.spec,
             parent=self,
         )
         create = QPushButton("Create plan", self)
@@ -323,7 +324,7 @@ class TrainingPage(BasePage):
             ),
             StatTile(
                 "Exercises",
-                str(summary.exercise_count) if summary.exercise_count else "-",
+                str(summary.exercise_count),
                 hint="Across those plans",
                 theme=self.theme,
                 icon_name="list",
@@ -331,7 +332,7 @@ class TrainingPage(BasePage):
             ),
             StatTile(
                 "Sessions recorded",
-                str(summary.sessions_recorded) if summary.sessions_recorded else "-",
+                str(summary.sessions_recorded),
                 hint=f"{library.used_count} of {summary.plan_count} plans used"
                 if summary.plan_count
                 else None,
@@ -343,7 +344,7 @@ class TrainingPage(BasePage):
                 "Time from plans",
                 format_duration(summary.minutes_recorded)
                 if summary.minutes_recorded
-                else "-",
+                else "0 min",
                 hint=f"Last on {format_relative_date(summary.last_used)}"
                 if summary.last_used
                 else "Nothing recorded from a plan yet",
@@ -488,7 +489,7 @@ class TrainingPage(BasePage):
             ),
             StatTile(
                 "Distance",
-                f"{summary.total_distance_km:g} km" if summary.total_distance_km else "-",
+                f"{summary.total_distance_km:g} km" if summary.total_distance_km else "0 km",
                 hint="Where it was measured",
                 theme=self.theme,
                 parent=self,

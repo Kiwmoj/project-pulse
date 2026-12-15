@@ -110,6 +110,7 @@ class ActivityPage(BasePage):
             self.spec.title,
             eyebrow=self.spec.label,
             description="Everything you have recorded, newest first.",
+            shell=self.spec,
             parent=self,
         )
         record = QPushButton("Record activity", self)
@@ -197,7 +198,7 @@ class ActivityPage(BasePage):
             ),
             StatTile(
                 "Total time",
-                format_duration(summary.total_minutes) if summary.total_minutes else "-",
+                format_duration(summary.total_minutes) if summary.total_minutes else "0 min",
                 theme=self.theme,
                 icon_name="timer",
                 parent=self,
@@ -212,7 +213,7 @@ class ActivityPage(BasePage):
             ),
             StatTile(
                 "Active days",
-                str(summary.active_days) if summary.active_days else "-",
+                str(summary.active_days),
                 theme=self.theme,
                 icon_name="calendar-days",
                 parent=self,

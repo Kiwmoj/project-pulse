@@ -803,7 +803,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-998 tests, all passing, covering:
+1029 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -843,6 +843,7 @@ python -m pytest
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 | Every dialog: modal, cancellable, never taller than the screen, scrolling rather than hiding its buttons, refusing an empty form in words | `test_dialogs.py` |
 | The Store package: the manifest's identity and version, every image it names, the one capability it asks for, identities the Store would refuse | `test_packaging.py` |
+| Chart scales: round steps, the tallest bar under the top line, no fractional minutes, a weight axis that does not start at zero | `test_chart_axis.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

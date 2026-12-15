@@ -139,6 +139,7 @@ class AnalyticsPage(BasePage):
                 self._spec.title,
                 description=self._spec.subtitle,
                 eyebrow="Analytics",
+                shell=self._spec,
                 parent=self,
             )
         )

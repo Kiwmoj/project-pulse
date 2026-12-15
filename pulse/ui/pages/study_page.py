@@ -113,6 +113,7 @@ class StudyPage(BasePage):
                 self._spec.title,
                 description=self._spec.subtitle,
                 eyebrow="Study",
+                shell=self._spec,
                 parent=self,
             )
         )

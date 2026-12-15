@@ -124,6 +124,7 @@ class CommandCenterPage(BasePage):
             heading,
             eyebrow=self.spec.label,
             description=_day_summary(snapshot),
+            shell=self.spec,
             parent=self,
         )
 
@@ -155,10 +156,13 @@ class CommandCenterPage(BasePage):
         week = snapshot.week
         progress = snapshot.progress
 
+        # A week with nothing in it reads "0 min", not a dash. The figure is
+        # not missing - it is a counted zero, because nothing was recorded -
+        # and four dashes in a row look like a page that failed to load.
         tiles: list[QWidget] = [
             StatTile(
                 "Active time",
-                format_duration(week.total_minutes) if week.total_minutes else "-",
+                format_duration(week.total_minutes) if week.total_minutes else "0 min",
                 hint=f"Week of {week.start.strftime('%d %b')}",
                 theme=self.theme,
                 icon_name="timer",
@@ -166,7 +170,7 @@ class CommandCenterPage(BasePage):
             ),
             StatTile(
                 "Sessions",
-                str(week.session_count) if week.session_count else "-",
+                str(week.session_count),
                 hint="Activities completed this week",
                 theme=self.theme,
                 icon_name="check-circle",
@@ -174,7 +178,7 @@ class CommandCenterPage(BasePage):
             ),
             StatTile(
                 "Frequency",
-                f"{week.active_days}/7" if week.active_days else "-",
+                f"{week.active_days}/7",
                 hint="Days with something recorded",
                 theme=self.theme,
                 icon_name="calendar-days",
@@ -182,8 +186,8 @@ class CommandCenterPage(BasePage):
             ),
             StatTile(
                 "Streak",
-                str(progress.streak_days) if progress.streak_days else "-",
-                unit="days" if progress.streak_days else None,
+                str(progress.streak_days),
+                unit="days" if progress.streak_days != 1 else "day",
                 hint="Consecutive active days",
                 theme=self.theme,
                 icon_name="flame",

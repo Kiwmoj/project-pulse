@@ -79,6 +79,7 @@ class RecoveryPage(BasePage):
                 self._spec.title,
                 description=self._spec.subtitle,
                 eyebrow="Recovery",
+                shell=self._spec,
                 parent=self,
             )
         )
