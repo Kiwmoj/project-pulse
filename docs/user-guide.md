@@ -41,6 +41,13 @@ A session you recorded can be edited or deleted from its row in the feed.
 Deleting one takes with it the sets logged against it and the experience it
 earned - Pulse tells you so before it does anything.
 
+Pulse starts with a library of **249 movements and 26 plans** already in
+it - ordinary things a school gym, a park or a bedroom floor allow. It is
+not every exercise there is; nobody has that list. Everything in it is
+yours to rename, re-group or delete, and nothing you change is put back by
+an update. If you ever clear it out and want it again, the button is in the
+empty state of **Training → Plans** or **Training → Strength**.
+
 **Training → Plans** is where you write a plan: a list of exercises with sets
 and reps. Following one later records a session against it, which is how the
 plan library learns how often you actually use each plan.

@@ -24,6 +24,7 @@ from pulse.config.constants import APP_DISPLAY_NAME, APP_NAME, APP_ORGANISATION,
 from pulse.core.errors import PulseError
 from pulse.core.logging_setup import configure_logging, get_logger, install_excepthook
 from pulse.data.context import DataContext
+from pulse.data.library import ensure_library
 from pulse.services.dashboard_service import DashboardService
 from pulse.services.registry import Services
 from pulse.services.settings_service import SettingsService
@@ -85,6 +86,11 @@ class PulseApplication:
             self.data.db.schema_version,
             self.config.database_path,
         )
+        # A first start meets a library rather than two empty pages. An
+        # established one is left exactly as the student has made it.
+        installed = ensure_library(self.data)
+        if installed is not None:
+            logger.info("Starter library: %s", installed.summary)
         return self.data
 
     def build(self) -> MainWindow:

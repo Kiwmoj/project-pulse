@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
 
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import badge, caption, styled_label
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.layout_helpers import hbox, sync_height_for_width, vbox
 
 
@@ -31,6 +32,10 @@ class EmptyState(QFrame):
         bullets: tuple[str, ...] = (),
         action_text: str | None = None,
         on_action: Callable[[], None] | None = None,
+        #: A second way out of the empty state, for where there are two
+        #: honest ones: write your own, or start from what Pulse ships.
+        extra_action_text: str | None = None,
+        on_extra_action: Callable[[], None] | None = None,
         compact: bool = False,
         parent: QWidget | None = None,
     ) -> None:
@@ -69,14 +74,19 @@ class EmptyState(QFrame):
             layout.addLayout(row)
 
         if action_text and on_action is not None:
-            button_row = hbox(spacing=8)
+            buttons = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=self)
             button = QPushButton(action_text, self)
             button.setObjectName("GhostButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda: on_action())
-            button_row.addWidget(button)
-            button_row.addStretch(1)
-            layout.addLayout(button_row)
+            buttons.add_widget(button)
+            if extra_action_text and on_extra_action is not None:
+                extra = QPushButton(extra_action_text, self)
+                extra.setObjectName("GhostButton")
+                extra.setCursor(Qt.CursorShape.PointingHandCursor)
+                extra.clicked.connect(lambda: on_extra_action())
+                buttons.add_widget(extra)
+            layout.addWidget(buttons)
 
         sync_height_for_width(self)
 

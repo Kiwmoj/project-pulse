@@ -195,6 +195,32 @@ line continuous. Sessions can be recorded, edited and deleted here, and they
 are ordinary activities, so they also appear in the feed, the weekly chart and
 the search.
 
+#### The shipped library
+
+Pulse arrives with **249 movements and 26 plans** rather than two empty
+pages, written into the database on the first start. Three rules shape it:
+
+* **It does not claim to be every exercise there is.** There is no such
+  list, and a catalogue announcing itself as complete would be the one
+  untrue thing in an application that counts everything else honestly. It
+  is a broad, ordinary set - what a school gym, a park and a bedroom floor
+  actually offer - and the student adds their own beside it.
+* **It becomes theirs.** Not held apart as read-only: every entry can be
+  renamed, re-grouped, annotated or deleted. Installing again adds only the
+  names that are missing, so a movement they renamed stays renamed and a
+  movement they deleted stays deleted - including across an update that
+  adds new ones.
+* **Nothing in it is a prescription.** A plan is a list of movements with
+  sets and reps written in, offered as a starting point. None of them is a
+  recommendation to train through pain, to train more, or to train at all
+  on a given day.
+
+Every plan row points at its catalogue entry rather than merely spelling it
+the same way, which is what lets the progression chart follow one movement
+across the plans that use it. The automatic install happens only on a
+database with no exercises and no plans of its own; after that the library
+is a button in the empty state of either section.
+
 #### Strength
 A shared catalogue of movements, and what was actually lifted of each. An
 exercise is named once — with the group it works, the equipment it needs and a
@@ -828,7 +854,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-967 tests, all passing, covering:
+985 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -869,6 +895,7 @@ python -m pytest
 | Every dialog: modal, cancellable, never taller than the screen, scrolling rather than hiding its buttons, refusing an empty form in words | `test_dialogs.py` |
 | The Store package: the manifest's identity and version, every image it names, the one capability it asks for, identities the Store would refuse | `test_packaging.py` |
 | Chart scales: round steps, the tallest bar under the top line, no fractional minutes, a weight axis that does not start at zero | `test_chart_axis.py` |
+| The shipped library: no movement listed twice, every plan step naming a real one, installing twice adding nothing, a renamed movement surviving and a deleted one staying deleted | `test_library.py` |
 
 The suite forces Qt's `offscreen` platform, so it runs with no display.
 

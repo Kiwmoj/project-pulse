@@ -16,11 +16,12 @@ from datetime import date
 from typing import Final
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QMessageBox, QPushButton, QWidget
 
 from pulse.core.datetime_utils import format_duration, format_relative_date
 from pulse.core.errors import DuplicateRecordError, PulseError
 from pulse.core.logging_setup import get_logger
+from pulse.data.library import install_library
 from pulse.data.models import Activity, Exercise, Workout, WorkoutExercise
 from pulse.services.catalog import MUSCLE_GROUPS, WORKOUT_FOCUSES
 from pulse.services.registry import Services
@@ -394,6 +395,8 @@ class TrainingPage(BasePage):
                 icon_name="training",
                 action_text="Create your first plan",
                 on_action=lambda: self.open_plan_dialog(),
+                extra_action_text="Add the starter library",
+                on_extra_action=self._install_library,
                 parent=self,
             )
         )
@@ -700,6 +703,8 @@ class TrainingPage(BasePage):
                 ),
                 action_text="Add your first exercise",
                 on_action=self._add_exercise,
+                extra_action_text="Add the starter library",
+                on_extra_action=self._install_library,
                 parent=card,
             )
         )
@@ -1045,6 +1050,19 @@ class TrainingPage(BasePage):
         self._reload_strength()
 
     # ------------------------------------------------- strength edits
+
+    def _install_library(self) -> None:
+        """Write the movements and plans Pulse ships with into this database.
+
+        Nothing of the student's is touched: a name that is already here is
+        left exactly as it is, so this can be pressed twice without making
+        a mess, and a movement they renamed stays renamed.
+        """
+        result = install_library(self._services.data)
+        QMessageBox.information(self, "Starter library", result.summary)
+        if result.added_anything:
+            self.reload()
+            self.data_changed.emit()
 
     def _add_exercise(self) -> None:
         self._open_catalogue_dialog(None)

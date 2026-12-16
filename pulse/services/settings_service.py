@@ -25,10 +25,12 @@ class SettingKeys:
     WEEK_START: Final[str] = "general.week_start"
     CONFIRM_EXIT: Final[str] = "general.confirm_exit"
     WINDOW_STATE: Final[str] = "window.state"
+    #: Which version of the shipped library this database has been offered.
+    LIBRARY: Final[str] = "library.version"
 
 
 DEFAULTS: Final[dict[str, Any]] = {
-    SettingKeys.THEME: "graphite",
+    SettingKeys.THEME: "citrus",
     SettingKeys.DENSITY: "comfortable",
     SettingKeys.START_PAGE: "command_center",
     SettingKeys.WEEK_START: 0,
