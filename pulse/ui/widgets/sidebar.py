@@ -14,11 +14,20 @@ from pulse.ui.widgets.layout_helpers import divider, hbox, vbox
 from pulse.ui.widgets.nav_button import NavButton
 
 
+#: Width of the rail once the labels are dropped: an icon and its padding.
+COMPACT_WIDTH: int = 62
+
+
 class Sidebar(QFrame):
     """Brand, primary navigation and the settings entry point.
 
     Emits :attr:`page_requested` with a page key; it does not switch pages
     itself, so the window stays the only place that owns navigation state.
+
+    On a narrow window it collapses to a rail of icons rather than being
+    hidden: a student on a small laptop needs the navigation more than they
+    need the word beside each icon, and a navigation bar that disappears
+    leaves nothing to navigate with.
     """
 
     page_requested = Signal(str)
@@ -29,22 +38,28 @@ class Sidebar(QFrame):
         self._buttons: dict[str, NavButton] = {}
 
         self.setObjectName("Sidebar")
+        self._compact = False
         self.setFixedWidth(theme.metrics.sidebar_width)
 
         margin = 14
-        layout = vbox(self, margins=(margin, margin, margin, margin), spacing=10)
+        self._layout = vbox(self, margins=(margin, margin, margin, margin), spacing=10)
+        layout = self._layout
 
-        layout.addWidget(self._build_brand())
+        self._brand = self._build_brand()
+        layout.addWidget(self._brand)
         layout.addSpacing(6)
-        layout.addWidget(section_label("Navigate", parent=self))
+        self._navigate_label = section_label("Navigate", parent=self)
+        layout.addWidget(self._navigate_label)
 
         for spec in PRIMARY_PAGES:
             layout.addWidget(self._build_button(spec))
 
         layout.addStretch(1)
-        layout.addWidget(divider(parent=self))
+        self._divider = divider(parent=self)
+        layout.addWidget(self._divider)
         layout.addWidget(self._build_button(SETTINGS_PAGE))
-        layout.addWidget(self._build_footer())
+        self._footer = self._build_footer()
+        layout.addWidget(self._footer)
 
         theme.theme_changed.connect(self._refresh_brand)
 
@@ -59,7 +74,8 @@ class Sidebar(QFrame):
         self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._logo)
 
-        text_column = vbox(spacing=0)
+        self._brand_text = QWidget(container)
+        text_column = vbox(self._brand_text, spacing=0)
         name = styled_label(APP_DISPLAY_NAME, "BrandName", parent=container)
         brand_font = QFont(self._theme.font_family)
         brand_font.setPixelSize(self._theme.metrics.type_scale.heading)
@@ -68,7 +84,7 @@ class Sidebar(QFrame):
         name.setFont(brand_font)
         text_column.addWidget(name)
         text_column.addWidget(caption(APP_TAGLINE, parent=container))
-        layout.addLayout(text_column, 1)
+        layout.addWidget(self._brand_text, 1)
 
         self._refresh_brand()
         return container
@@ -89,6 +105,29 @@ class Sidebar(QFrame):
 
     def _refresh_brand(self) -> None:
         self._logo.setPixmap(self._theme.brand_pixmap(30))
+
+    # ------------------------------------------------------------- narrowing
+
+    @property
+    def is_compact(self) -> bool:
+        return self._compact
+
+    def set_compact(self, compact: bool) -> None:
+        """Drop to a rail of icons, or come back to the full sidebar."""
+        if compact == self._compact:
+            return
+        self._compact = compact
+
+        margin = 8 if compact else 14
+        self._layout.setContentsMargins(margin, 14, margin, 14)
+        self.setFixedWidth(
+            COMPACT_WIDTH if compact else self._theme.metrics.sidebar_width
+        )
+        self._brand_text.setVisible(not compact)
+        self._navigate_label.setVisible(not compact)
+        self._footer.setVisible(not compact)
+        for button in self._buttons.values():
+            button.set_compact(compact)
 
     # ------------------------------------------------------------------ state
 

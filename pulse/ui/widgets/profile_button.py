@@ -81,12 +81,13 @@ class ProfileButton(QPushButton):
         self._avatar = Avatar(theme, parent=self)
         layout.addWidget(self._avatar)
 
-        text = vbox(spacing=0)
+        self._text = QWidget(self)
+        text = vbox(self._text, spacing=0)
         self._name = styled_label("", "ProfileName", parent=self)
         self._role = styled_label("On this device", "ProfileRole", parent=self)
         text.addWidget(self._name)
         text.addWidget(self._role)
-        layout.addLayout(text)
+        layout.addWidget(self._text)
 
         self.clicked.connect(lambda: self.page_requested.emit("settings"))
         self.set_profile("")
@@ -101,6 +102,15 @@ class ProfileButton(QPushButton):
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt naming
         layout = self.layout()
         return layout.minimumSize() if layout is not None else super().minimumSizeHint()
+
+    def set_compact(self, compact: bool) -> None:
+        """Avatar only, with the name moved into the tooltip."""
+        self._text.setVisible(not compact)
+        self.setToolTip(
+            f"{self._name.text()} - on this device. Open Settings"
+            if compact
+            else "Open Settings"
+        )
 
     def set_profile(self, display_name: str) -> None:
         """Show ``display_name``, or invite the student to add one."""

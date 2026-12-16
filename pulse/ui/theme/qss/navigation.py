@@ -37,6 +37,9 @@ QSS = r'''
     min-height: ${nav_item_height}px;
     max-height: ${nav_item_height}px;
 }
+/* On the narrow rail the label is gone, so the icon is centred rather than
+   left where the text used to begin. */
+#NavButton[compact="true"] { padding: 0px; text-align: center; }
 #NavButton:hover { background-color: $surface_hover; color: $text_primary; }
 #NavButton:checked {
     background-color: $accent_soft;

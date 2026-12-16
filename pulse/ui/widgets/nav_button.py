@@ -46,6 +46,22 @@ class NavButton(QPushButton):
     def page_key(self) -> str:
         return self.spec.key
 
+    def set_compact(self, compact: bool) -> None:
+        """Icon only, with the label moved into the tooltip.
+
+        The word is what goes; the target does not, because a button that
+        shrinks with its text is harder to hit on the smaller screen that
+        asked for the narrow layout in the first place.
+        """
+        self.setText("" if compact else self.spec.label)
+        self.setToolTip(
+            self.spec.label if compact else (self.spec.subtitle or "")
+        )
+        self.setProperty("compact", compact)
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+
     def refresh_icon(self) -> None:
         """Use the accent colour when active, muted otherwise."""
         role = "accent" if self.isChecked() else "muted"

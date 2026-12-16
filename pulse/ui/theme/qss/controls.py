@@ -67,14 +67,14 @@ QPushButton:disabled { background-color: $surface_alt; color: $text_muted; borde
 #LinkButton {
     background-color: transparent;
     border: none;
-    color: $accent;
+    color: $accent_ink;
     font-size: ${fs_label}px;
     font-weight: 600;
     padding: 2px 4px;
     min-height: 0px;
     text-align: left;
 }
-#LinkButton:hover { color: $accent_hover; }
+#LinkButton:hover { color: $text_primary; text-decoration: underline; }
 
 /* =============================== inputs =========================== */
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {

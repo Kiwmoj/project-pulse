@@ -26,13 +26,18 @@ from pulse.ui.widgets.profile_button import ProfileButton
 from pulse.ui.widgets.search_field import SearchField
 from pulse.ui.widgets.search_popup import SearchResultsPopup
 
-#: Below this width the header drops the date, then narrows search, so the
-#: page title is never squeezed out by chrome.
+#: What the header gives up as it narrows, in the order it gives it up.
+#: Everything dropped here is written somewhere else on the page - the date
+#: heads the content, the page's description is the window's own subtitle -
+#: except the search box and the profile, which are never dropped at all:
+#: one is the only way to search, and the other is the way to Settings.
 _HIDE_DATE_BELOW = 1180
 _SHORT_DATE_BELOW = 1060
-_HIDE_SEARCH_BELOW = 720
+_HIDE_SUBTITLE_BELOW = 860
+_COMPACT_PROFILE_BELOW = 820
 _SEARCH_WIDTH = 230
 _SEARCH_WIDTH_NARROW = 160
+_SEARCH_WIDTH_TIGHT = 118
 
 
 class WindowButton(QPushButton):
@@ -211,11 +216,15 @@ class HeaderBar(QFrame):
         width = event.size().width()
         self._date.setVisible(width >= _HIDE_DATE_BELOW)
         self._apply_date_format()
-        self._search_field.setVisible(width >= _HIDE_SEARCH_BELOW)
-        self._search_field.setFixedWidth(
-            _SEARCH_WIDTH if width >= _SHORT_DATE_BELOW else _SEARCH_WIDTH_NARROW
-        )
-        self._profile.setVisible(width >= _HIDE_SEARCH_BELOW)
+        self._subtitle.setVisible(width >= _HIDE_SUBTITLE_BELOW)
+        if width >= _SHORT_DATE_BELOW:
+            search_width = _SEARCH_WIDTH
+        elif width >= _COMPACT_PROFILE_BELOW:
+            search_width = _SEARCH_WIDTH_NARROW
+        else:
+            search_width = _SEARCH_WIDTH_TIGHT
+        self._search_field.setFixedWidth(search_width)
+        self._profile.set_compact(width < _COMPACT_PROFILE_BELOW)
 
     def _apply_date_format(self) -> None:
         day = today()

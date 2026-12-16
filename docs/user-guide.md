@@ -123,7 +123,10 @@ no cloud, no account, and nothing is uploaded.
 
 ## Settings worth knowing
 
-- **Appearance** - four themes and two densities. The choice is stored.
+- **Appearance** - two densities, Comfortable and Compact. There is no theme
+  picker: Pulse has one look. Below 960 pixels wide the sidebar becomes a
+  rail of icons, and the window never opens larger than your screen. The
+  smallest window Pulse lays out properly in is 860 by 560.
 - **Week starts on** - Monday or Sunday, used by every weekly figure.
 - **Ask before closing** - a confirmation when you quit.
 - **Your name** - used for the greeting on the Command Center. Nothing else

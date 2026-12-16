@@ -52,7 +52,7 @@ QSS = r'''
 #FilterChip:checked {
     background-color: $accent_soft;
     border-color: $accent_border;
-    color: $accent;
+    color: $accent_ink;
     font-weight: 600;
 }
 #FilterChip:focus { border-color: $border_strong; }
@@ -169,7 +169,7 @@ QSS = r'''
     font-size: ${fs_display}px;
     font-weight: 700;
 }
-#TimerReadout[state="done"] { color: $accent; }
+#TimerReadout[state="done"] { color: $accent_ink; }
 #SetRow {
     background-color: $surface_alt;
     border: 1px solid $border;
@@ -237,9 +237,9 @@ QSS = r'''
     border-radius: ${radius_lg}px;
 }
 #CalendarDayName { font-size: ${fs_label}px; font-weight: 600; color: $text_secondary; }
-#CalendarDayNameToday { font-size: ${fs_label}px; font-weight: 700; color: $accent; }
+#CalendarDayNameToday { font-size: ${fs_label}px; font-weight: 700; color: $accent_ink; }
 #CalendarDayDate { font-size: ${fs_caption}px; color: $text_muted; }
-#CalendarDayDateToday { font-size: ${fs_caption}px; color: $accent; font-weight: 600; }
+#CalendarDayDateToday { font-size: ${fs_caption}px; color: $accent_ink; font-weight: 600; }
 #CalendarSurface {
     background-color: $surface;
     border: 1px solid $border;
@@ -265,7 +265,7 @@ QSS = r'''
 #SuggestionCard:hover { border-color: $accent_border; background-color: $surface_hover; }
 #SuggestionTitle { font-size: ${fs_body}px; font-weight: 600; color: $text_primary; }
 #SuggestionReason { font-size: ${fs_caption}px; color: $text_secondary; }
-#SuggestionWindow { font-size: ${fs_micro}px; font-weight: 600; color: $accent; }
+#SuggestionWindow { font-size: ${fs_micro}px; font-weight: 600; color: $accent_ink; }
 
 /* ============================== profile =========================== */
 #ProfileButton {

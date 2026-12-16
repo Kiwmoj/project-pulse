@@ -41,7 +41,11 @@ def test_stylesheet_renders_for_every_combination(theme_key: str, density: str) 
 def test_theme_lookup_falls_back_to_the_default() -> None:
     assert theme_for_key(None).key == DEFAULT_THEME_KEY
     assert theme_for_key("no-such-theme").key == DEFAULT_THEME_KEY
-    assert theme_for_key("obsidian").key == "obsidian"
+    # A database written by an older build still says "obsidian" or
+    # "graphite" here. Those palettes are gone, and a student should meet
+    # the new look rather than an error about a theme they never chose.
+    assert theme_for_key("obsidian").key == DEFAULT_THEME_KEY
+    assert theme_for_key("graphite").key == DEFAULT_THEME_KEY
 
 
 def test_theme_choices_cover_every_theme() -> None:

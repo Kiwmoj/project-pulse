@@ -23,7 +23,9 @@ class ProgressMeter(QWidget):
         *,
         fraction: float = 0.0,
         thickness: int = 6,
-        accent_role: str = "accent",
+        # A bar is a fill, so it takes the fill colour rather than the ink
+        # an icon or a word would be drawn in.
+        accent_role: str = "accent_fill",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -76,7 +78,9 @@ class ProgressMeter(QWidget):
 
         radius = self._thickness / 2
         track = QRectF(0, 0, self.width(), self._thickness)
-        painter.setBrush(QColor(colors.surface_raised))
+        # A groove the fill sits in. On white card stock the raised colour
+        # is the card itself, which leaves the bar floating on nothing.
+        painter.setBrush(QColor(colors.chart_track))
         painter.drawRoundedRect(track, radius, radius)
 
         if self._fraction > 0:

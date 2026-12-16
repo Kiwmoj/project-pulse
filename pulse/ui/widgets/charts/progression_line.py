@@ -106,7 +106,9 @@ class ProgressionChart(pg.PlotWidget):
         self._line = plot.plot(
             xs,
             ys,
-            pen=pg.mkPen(QColor(colors.accent), width=2),
+            # A line has to be read, not just noticed, so it is drawn in
+            # the ink; the accent marks the points it was measured at.
+            pen=pg.mkPen(QColor(colors.accent_ink), width=2),
             symbol="o",
             symbolSize=_MARKER_SIZE,
             symbolBrush=pg.mkBrush(QColor(colors.accent)),

@@ -7,7 +7,7 @@ from typing import Iterable, Sequence
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QFrame, QPushButton, QSizePolicy, QWidget
 
-from pulse.ui.widgets.layout_helpers import hbox
+from pulse.ui.widgets.flow_row import FlowLayout
 
 
 class SegmentedControl(QFrame):
@@ -35,7 +35,10 @@ class SegmentedControl(QFrame):
         self._group.setExclusive(True)
         self._buttons: dict[str, QPushButton] = {}
 
-        layout = hbox(self, margins=0, spacing=2)
+        # The segments wrap onto a second line rather than forcing the page
+        # wider than the window: six of them side by side are wider than a
+        # small laptop screen, and a segment cannot shrink below its word.
+        layout = FlowLayout(self, margin=0, horizontal_spacing=2, vertical_spacing=2)
         for label, value in options:
             button = QPushButton(label, self)
             button.setObjectName("SegmentButton")

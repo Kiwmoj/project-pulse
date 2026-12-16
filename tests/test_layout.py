@@ -11,6 +11,7 @@ from typing import Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QLabel
 
 from pulse.config.constants import MIN_WINDOW_SIZE
@@ -32,7 +33,9 @@ from pulse.ui.widgets.responsive_grid import ResponsiveGrid
 
 #: Widths worth checking: a wide desktop, a half-screen window, and the
 #: narrowest window the shell allows.
-TEST_WIDTHS = (1440, 1180, MIN_WINDOW_SIZE[0])
+#: 880 is below the width at which the sidebar keeps its labels, so every
+#: sweep covers both the full sidebar and the rail of icons.
+TEST_WIDTHS = (1440, 1180, 880, MIN_WINDOW_SIZE[0])
 
 
 def _settle(qt_app) -> None:
@@ -603,3 +606,68 @@ def test_a_quiet_week_counts_zero_rather_than_shrugging(
     assert values, "the dashboard draws no figures at all"
     assert "-" not in values
     assert any(value.startswith("0") for value in values)
+
+
+# ------------------------------------------------------- a smaller display
+
+
+def test_the_sidebar_becomes_a_rail_rather_than_disappearing(
+    shown_window, qt_app
+) -> None:
+    """Narrow enough and the labels go; the navigation never does.
+
+    An application you cannot navigate is not a smaller version of itself,
+    so every icon keeps its label as a tooltip and the rail stays put.
+    """
+    shown_window.resize(1440, 760)
+    _settle(qt_app)
+    sidebar = shown_window._sidebar  # noqa: SLF001
+    assert not sidebar.is_compact
+    full_width = sidebar.width()
+
+    shown_window.resize(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1])
+    _settle(qt_app)
+    assert sidebar.is_compact
+    assert sidebar.isVisible()
+    assert sidebar.width() < full_width
+
+    for spec in NAV_PAGES:
+        button = sidebar.button_for(spec.key)
+        assert button is not None and button.isVisible()
+        assert button.text() == ""
+        assert spec.label in button.toolTip()
+
+
+def test_the_window_never_opens_bigger_than_the_screen(shown_window) -> None:
+    """Pulse draws its own close button, so it must stay on the display.
+
+    A window taller than the desktop takes its title bar - and the only way
+    to close it - off the edge with it. Fitting the screen therefore wins
+    over the minimum size, which is lowered to match if it has to be.
+    """
+    available = QGuiApplication.primaryScreen().availableGeometry()
+    for asked in ((1360, 860), (4000, 3000), (900, 4000)):
+        width, height = shown_window.fit_to_screen(*asked)
+        assert width <= available.width()
+        assert height <= available.height()
+
+    shown_window.resize(*shown_window.fit_to_screen(4000, 3000))
+    geometry = shown_window.frameGeometry()
+    assert geometry.width() <= available.width()
+    assert geometry.height() <= available.height()
+
+
+def test_the_header_keeps_the_two_controls_that_have_no_other_route(
+    shown_window, qt_app
+) -> None:
+    """The date can go and the subtitle can go. Search and Settings cannot.
+
+    Everything the header drops as it narrows is written somewhere else on
+    the page; these two are not.
+    """
+    header = shown_window._header  # noqa: SLF001
+    for width in TEST_WIDTHS:
+        shown_window.resize(width, 700)
+        _settle(qt_app)
+        assert header._search_field.isVisible(), width  # noqa: SLF001
+        assert header._profile.isVisible(), width  # noqa: SLF001

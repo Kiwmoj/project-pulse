@@ -23,8 +23,8 @@ to be discovered: see [Known limitations](#known-limitations).
 | --- | --- |
 | ![The activity feed](docs/screenshots/activity.png) | ![The analytics studio](docs/screenshots/analytics.png) |
 | **Activity** - everything recorded, newest first, with filters that narrow it rather than hide it | **Analytics** - patterns across weeks and months, counted from the records and never estimated |
-| ![The training library](docs/screenshots/training.png) | ![The Command Center in the Daylight theme](docs/screenshots/command-center-light.png) |
-| **Training** - reusable plans, the treadmill log and the strength lab | **Three themes**, two densities, and the same page in each |
+| ![The training library](docs/screenshots/training.png) | ![The same dashboard on an 880-pixel window](docs/screenshots/narrow-window.png) |
+| **Training** - reusable plans, the treadmill log and the strength lab | **A small screen** - the sidebar becomes a rail of icons, the cards reflow, and nothing is cut off |
 
 <sub>Every figure in these is counted from the sample records that
 `--seed-demo` writes. `docs/screenshots/` holds the full set.</sub>
@@ -515,8 +515,15 @@ never be stored carrying a gradient it never had. A clash in the timetable is re
 blocking it, because timetables genuinely overlap.
 
 ### Design system
-* Three themes — **Graphite** (deep graphite with electric blue, the signature
-  look), **Obsidian** (near-black, for night work) and **Daylight** (light).
+* One theme — **Citrus**: paper-white cards on a warm off-white canvas,
+  near-black type, and a single lime that does the pointing. It is spent on
+  the button you are meant to press, the bar for this week, the row you are
+  on; everything else is black, white and the grey between, which is what
+  lets the lime mean something when it turns up.
+* Two accent roles, because they are not interchangeable: `accent` is the
+  fill, bright enough to carry black text, and `accent_ink` is the accent as
+  writing, dark enough to read on white. A link painted in the fill colour
+  would be invisible, which is how neon palettes usually go wrong.
 * Two densities — Comfortable and Compact — that rescale spacing and type.
 * Colour, spacing, radius and type tokens in `pulse/ui/theme/tokens.py`; the
   Qt stylesheet is generated from them, so no component hard-codes a colour.
@@ -801,6 +808,12 @@ Stated plainly, because a build that hides these is not finished:
 * **English only**, and dates are written in the United Kingdom style.
 * **Pulse has never been run on macOS.** The macOS build files exist and the
   code paths are there, but nothing has been built or tested on a Mac.
+* **The window needs 860x560.** That is measured, not hoped: at 860 every
+  page lays out without cutting anything off, and the layout sweep runs at
+  exactly that width. Below it the dashboard, the recovery check-in and the
+  rule book overflow. On a display smaller than that the window is fitted to
+  the screen anyway - a window that cannot be closed is the worse fault -
+  and those three pages will cut off at the right.
 * **No automated test drives the packaged executable's window.** The twelve
   acceptance checks run against the same code the executable is built from;
   the executable itself was verified by hand - it starts, creates and migrates
@@ -815,7 +828,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-1029 tests, all passing, covering:
+967 tests, all passing, covering:
 
 | Area | File |
 | --- | --- |
@@ -829,7 +842,7 @@ python -m pytest
 | Tokens, themes, stylesheet generation, navigation model | `test_design_system.py` |
 | Date, time and duration helpers | `test_datetime_utils.py` |
 | Window, navigation, settings round-trips, CLI | `test_application.py` |
-| Wrapping, clipping and grid reflow at 1024-1440px; every page against real records in all three themes | `test_layout.py` |
+| Wrapping, clipping and grid reflow from 720 to 1440px; the sidebar collapsing to a rail; a window that never opens larger than the screen | `test_layout.py` |
 | Feed filters, week layout, free gaps, recommendations, search | `test_services.py` |
 | Feed page, dialogs and validation, calendar clicks, transitions | `test_interface_redesign.py` |
 | Plan library, filters, usage counted from activities, atomic saves | `test_training_service.py` |

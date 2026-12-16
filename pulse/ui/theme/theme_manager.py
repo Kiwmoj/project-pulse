@@ -127,7 +127,9 @@ class ThemeManager(QObject):
             "primary": colors.text_primary,
             "secondary": colors.text_secondary,
             "muted": colors.text_muted,
-            "accent": colors.accent,
+            # An icon is drawn, but it is read like text: the ink, not the fill.
+            "accent": colors.accent_ink,
+            "accent_fill": colors.accent,
             "on_accent": colors.text_on_accent,
             "success": colors.success,
             "warning": colors.warning,

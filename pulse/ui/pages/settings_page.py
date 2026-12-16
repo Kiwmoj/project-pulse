@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QGridLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -33,7 +34,6 @@ from pulse.services.backup_service import BackupService, ErasePlan, RestorePlan
 from pulse.services.settings_service import WEEK_START_CHOICES, SettingsService
 from pulse.ui.export import write_text
 from pulse.ui.navigation import NAV_PAGES, PageSpec
-from pulse.ui.theme.palette import theme_choices, theme_for_key
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.theme.tokens import DENSITY_CHOICES
 from pulse.ui.widgets.card import Card
@@ -45,6 +45,23 @@ from pulse.ui.dialogs.confirm import confirm
 from pulse.ui.pages.base_page import BasePage
 
 logger = get_logger(__name__)
+
+
+def _status_label(parent: QWidget, *, wrap: bool = False) -> QLabel:
+    """A line that reports what just happened, and nothing when nothing has.
+
+    An empty label still takes a line's height, which leaves a gap in the
+    middle of a card that reads as a missing control.
+    """
+    label = caption("", parent=parent, wrap=wrap)
+    label.setVisible(False)
+    return label
+
+
+def _say(label: QLabel, text: str) -> None:
+    """Put ``text`` on a status line, showing or hiding it to match."""
+    label.setText(text)
+    label.setVisible(bool(text))
 
 
 class SettingsPage(BasePage):
@@ -98,27 +115,20 @@ class SettingsPage(BasePage):
     def _build_appearance_card(self) -> Card:
         card = Card(
             "Appearance",
-            "Theme and interface density",
+            "How much Pulse fits on screen",
             theme=self.theme,
             icon_name="palette",
             parent=self,
         )
 
-        self._theme_combo = QComboBox(card)
-        for name, key in theme_choices():
-            self._theme_combo.addItem(name, key)
-        self._theme_combo.setMinimumWidth(170)
-        self._theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-
-        self._theme_description = caption("", parent=card, wrap=True)
-
-        card.add_widget(
-            _setting_row(
-                "Theme",
-                "Colour scheme used across the application.",
-                self._theme_combo,
-                card,
-            )
+        # There is one look and no theme picker. A control that offers a
+        # single choice is not a setting, it is a decoration - and Pulse
+        # does not ship those. What the look is, is said instead.
+        self._theme_description = caption(
+            f"{self.theme.theme.description} The window narrows to a rail of "
+            "icons on a small screen, and never opens larger than the display.",
+            parent=card,
+            wrap=True,
         )
         card.add_widget(self._theme_description)
 
@@ -137,12 +147,6 @@ class SettingsPage(BasePage):
             )
         )
         return card
-
-    def _on_theme_changed(self, _index: int) -> None:
-        key = self._theme_combo.currentData()
-        if isinstance(key, str):
-            self.theme.set_theme(key)
-            self._theme_description.setText(theme_for_key(key).description)
 
     def _on_density_changed(self, _index: int) -> None:
         key = self._density_combo.currentData()
@@ -184,7 +188,7 @@ class SettingsPage(BasePage):
                 card,
             )
         )
-        self._name_status = caption("", parent=card)
+        self._name_status = _status_label(card)
         card.add_widget(self._name_status)
 
         self._start_page_combo = QComboBox(card)
@@ -232,13 +236,13 @@ class SettingsPage(BasePage):
         try:
             self._settings.set_display_name(self._name_edit.text())
         except ValueError as exc:
-            self._name_status.setText(str(exc))
+            _say(self._name_status, str(exc))
             return
         except PulseError as exc:
-            self._name_status.setText(exc.message)
+            _say(self._name_status, exc.message)
             logger.error("Could not save display name: %s", exc)
             return
-        self._name_status.setText("Saved.")
+        _say(self._name_status, "Saved.")
         self.profile_changed.emit()
 
     def _on_start_page_changed(self, _index: int) -> None:
@@ -458,7 +462,7 @@ class SettingsPage(BasePage):
         delete_row.add_widgets([delete_records, delete_all])
         card.add_widget(delete_row)
 
-        self._data_status = caption("", parent=card, wrap=True)
+        self._data_status = _status_label(card, wrap=True)
         card.add_widget(self._data_status)
         return card
 
@@ -494,10 +498,10 @@ class SettingsPage(BasePage):
         try:
             summary = self._backups.write_backup(chosen)
         except PulseError as error:
-            self._data_status.setText(error.message)
+            _say(self._data_status, error.message)
             QMessageBox.warning(self, "The backup was not written", error.message)
             return
-        self._data_status.setText(
+        _say(self._data_status, 
             f"Backup written to {summary.path} - {summary.summary}."
         )
         QMessageBox.information(
@@ -518,29 +522,29 @@ class SettingsPage(BasePage):
         try:
             plan = self._backups.read_plan(chosen)
         except PulseError as error:
-            self._data_status.setText(error.message)
+            _say(self._data_status, error.message)
             QMessageBox.warning(self, "That file was not restored", error.message)
             return
 
         if not plan.can_restore:
-            self._data_status.setText(plan.refusal)
+            _say(self._data_status, plan.refusal)
             QMessageBox.warning(self, "That backup cannot be restored", plan.refusal)
             return
 
         if not self._confirm_restore(plan):
-            self._data_status.setText("Nothing was restored.")
+            _say(self._data_status, "Nothing was restored.")
             return
 
         try:
             result = self._backups.restore(chosen, plan=plan)
         except PulseError as error:
-            self._data_status.setText(error.message)
+            _say(self._data_status, error.message)
             QMessageBox.critical(self, "The restore did not finish", error.message)
             return
 
         self._refresh_storage()
         self._fill_tables()
-        self._data_status.setText(result.summary)
+        _say(self._data_status, result.summary)
         QMessageBox.information(self, "Records restored", result.summary)
         self.data_restored.emit()
         self.preferences_changed.emit()
@@ -574,16 +578,16 @@ class SettingsPage(BasePage):
         """Remove what is stored, after a backup and a plain warning."""
         plan = self._backups.erase_plan(scope)
         if plan.total == 0:
-            self._data_status.setText("There is nothing stored to delete.")
+            _say(self._data_status, "There is nothing stored to delete.")
             return
         if not self._confirm_delete(plan):
-            self._data_status.setText("Nothing was deleted.")
+            _say(self._data_status, "Nothing was deleted.")
             return
 
         try:
             result = self._backups.erase(scope)
         except PulseError as error:
-            self._data_status.setText(error.message)
+            _say(self._data_status, error.message)
             QMessageBox.critical(self, "Nothing was deleted", error.message)
             return
 
@@ -593,7 +597,7 @@ class SettingsPage(BasePage):
         )
         self._refresh_storage()
         self._fill_tables()
-        self._data_status.setText(note)
+        _say(self._data_status, note)
         QMessageBox.information(self, "Deleted", note)
         self.data_restored.emit()
         self.preferences_changed.emit()
@@ -628,7 +632,7 @@ class SettingsPage(BasePage):
     def _export_table(self) -> None:
         table = self._table_combo.currentData()
         if not table:
-            self._data_status.setText("There is nothing stored to export yet.")
+            _say(self._data_status, "There is nothing stored to export yet.")
             return
         chosen, _filter = QFileDialog.getSaveFileName(
             self,
@@ -642,11 +646,11 @@ class SettingsPage(BasePage):
             text = self._backups.table_csv(table)
             written = write_text(chosen, text)
         except PulseError as error:
-            self._data_status.setText(error.message)
+            _say(self._data_status, error.message)
             QMessageBox.warning(self, "The export was not written", error.message)
             return
         rows = max(0, len(text.splitlines()) - 1)
-        self._data_status.setText(
+        _say(self._data_status, 
             f"{rows} row{'' if rows == 1 else 's'} written to {written}."
         )
 
@@ -690,8 +694,6 @@ class SettingsPage(BasePage):
 
     def _sync_controls(self) -> None:
         """Load stored values into the controls without re-triggering writes."""
-        _select_data(self._theme_combo, self.theme.theme.key)
-        self._theme_description.setText(self.theme.theme.description)
         _select_data(self._density_combo, self.theme.metrics.key)
         _select_data(self._start_page_combo, self._settings.start_page())
         _select_data(self._week_start_combo, self._settings.week_start())
@@ -699,7 +701,7 @@ class SettingsPage(BasePage):
         self._name_edit.blockSignals(True)
         self._name_edit.setText(self._settings.display_name())
         self._name_edit.blockSignals(False)
-        self._name_status.setText("")
+        _say(self._name_status, "")
 
         self._confirm_exit.blockSignals(True)
         self._confirm_exit.setChecked(self._settings.confirm_exit())

@@ -123,7 +123,9 @@ class TrendChart(pg.PlotWidget):
             if point.is_empty:
                 brushes.append(QColor(colors.chart_track))
                 continue
-            color = QColor(colors.accent if index == newest else colors.hue_blue)
+            # The newest period is the one being read; the rest are there
+            # for comparison, so they are drawn quiet rather than coloured.
+            color = QColor(colors.accent if index == newest else colors.border_strong)
             if index == self._hovered:
                 color.setAlpha(_HOVER_ALPHA if index != newest else 255)
             elif index != newest:

@@ -69,7 +69,7 @@ class AchievementTile(QFrame):
         self._meter = ProgressMeter(
             theme,
             thickness=6,
-            accent_role="accent" if card.is_unlocked else "muted",
+            accent_role="accent_fill" if card.is_unlocked else "muted",
             parent=self,
         )
         column.addWidget(self._meter)

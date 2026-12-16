@@ -95,7 +95,11 @@ def test_the_window_opens_on_one_page_and_builds_the_rest_when_asked(
     """
     assert set(window._pages) == {"command_center"}  # noqa: SLF001
     assert window.current_page_key == "command_center"
-    assert window.minimumWidth() >= 1024
+    # Small enough to fit a modest laptop display. Pulse draws its own
+    # title bar, so a window that cannot fit the screen takes its close
+    # button off the edge with it.
+    assert window.minimumWidth() <= 880
+    assert window.minimumHeight() <= 600
 
     for spec in NAV_PAGES:
         assert window.page(spec.key) is not None
@@ -196,18 +200,19 @@ def _control(page: SettingsPage, attribute: str):
     return getattr(page, attribute)
 
 
-def test_theme_selection_persists(window: MainWindow, settings: SettingsService) -> None:
+def test_the_appearance_card_states_the_look_rather_than_offering_one(window: MainWindow, settings: SettingsService) -> None:
     window.navigate("settings")
     page = window._pages["settings"]  # noqa: SLF001
     assert isinstance(page, SettingsPage)
 
-    combo: QComboBox = _control(page, "_theme_combo")
-    index = combo.findData("daylight")
-    assert index >= 0
-    combo.setCurrentIndex(index)
+    # One look, so no picker: a control offering a single choice is not a
+    # setting. The page says what the look is instead.
+    assert not page.findChildren(QComboBox, "ThemeCombo")
+    assert not hasattr(page, "_theme_combo")
 
-    assert settings.theme_key() == "daylight"
-    assert window._theme.theme.key == "daylight"  # noqa: SLF001
+    words = "\n".join(label.text() for label in page.findChildren(QLabel))
+    assert "lime" in words.lower()
+    assert "never opens larger than the display" in words
 
 
 def test_density_selection_persists(window: MainWindow, settings: SettingsService) -> None:

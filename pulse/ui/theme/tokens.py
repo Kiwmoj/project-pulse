@@ -32,12 +32,16 @@ class ColorTokens:
     text_muted: str
     text_on_accent: str
 
-    # primary accent - electric blue
+    # primary accent
     accent: str
     accent_hover: str
     accent_pressed: str
     accent_soft: str
     accent_border: str
+    #: The accent as *writing*. A fill bright enough to carry black text is
+    #: never legible as text itself, so the ink has its own role and the two
+    #: cannot be confused: ``accent`` fills, ``accent_ink`` is read.
+    accent_ink: str
 
     # secondary accent - restrained violet, used sparingly
     secondary: str
@@ -147,9 +151,9 @@ _COMFORTABLE: Final[Metrics] = Metrics(
     grid_gap=18,
     card_padding=20,
     card_gap=14,
-    radius_lg=14,
-    radius_md=10,
-    radius_sm=7,
+    radius_lg=18,
+    radius_md=13,
+    radius_sm=9,
     sidebar_width=238,
     header_height=56,
     nav_item_height=42,
@@ -167,9 +171,9 @@ _COMPACT: Final[Metrics] = Metrics(
     grid_gap=12,
     card_padding=15,
     card_gap=10,
-    radius_lg=11,
-    radius_md=8,
-    radius_sm=6,
+    radius_lg=15,
+    radius_md=11,
+    radius_sm=8,
     sidebar_width=210,
     header_height=48,
     nav_item_height=36,

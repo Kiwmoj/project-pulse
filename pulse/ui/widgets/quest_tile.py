@@ -64,7 +64,7 @@ class QuestTile(QFrame):
             self._meter = ProgressMeter(
                 theme,
                 thickness=6,
-                accent_role="accent" if not card.has_ended else "muted",
+                accent_role="accent_fill" if not card.has_ended else "muted",
                 parent=self,
             )
             column.addWidget(self._meter)

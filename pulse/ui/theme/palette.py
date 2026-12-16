@@ -1,9 +1,23 @@
-"""The shipped PULSE themes.
+"""The PULSE palette.
 
-Graphite is the signature look: a deep graphite canvas, dark charcoal surfaces,
-an electric blue primary accent and a restrained violet used only for secondary
-emphasis. Obsidian is the same identity pushed darker for low-light rooms;
-Daylight is the light counterpart for bright classrooms.
+One look, and these are its rules.
+
+The canvas is a warm off-white and every card is plain white, so the page
+reads as paper rather than as a screen. Type is near-black. One colour does
+the pointing - a lime that appears as a fill, never as writing - and it is
+spent sparingly: the button you are meant to press, the bar for this week,
+the row you are on. Everything else is black, white and the grey between
+them, which is what lets the lime mean something when it turns up.
+
+Two accent roles rather than one, because they are not interchangeable:
+``accent`` is the fill, bright enough that black text sits on it; and
+``accent_ink`` is the accent as writing, dark enough to read on white. A
+link painted in the fill colour would be invisible, which is how neon
+palettes usually go wrong.
+
+The category hues - the closed set that activity types and schedule
+categories are coloured from - are deepened for a light background: a hue
+that glows on black is a smear on white.
 """
 
 from __future__ import annotations
@@ -12,154 +26,70 @@ from typing import Final
 
 from pulse.ui.theme.tokens import ColorTokens, Theme
 
-GRAPHITE: Final[Theme] = Theme(
-    key="graphite",
-    name="Graphite",
-    description="Deep graphite canvas with electric blue accents. The signature Pulse look.",
-    is_dark=True,
-    colors=ColorTokens(
-        background="#0E1116",
-        surface="#161A21",
-        surface_alt="#1B2029",
-        surface_raised="#222834",
-        surface_hover="#252C38",
-        border="#242A34",
-        border_strong="#333B49",
-        divider="#1F242D",
-        text_primary="#E9EDF4",
-        text_secondary="#9CA7B8",
-        text_muted="#6C7889",
-        text_on_accent="#07101D",
-        accent="#2F8BFF",
-        accent_hover="#4E9EFF",
-        accent_pressed="#1C73E0",
-        accent_soft="#16243A",
-        accent_border="#2A4A6B",
-        secondary="#8C6CF0",
-        secondary_soft="#221F3A",
-        success="#3DD68C",
-        warning="#F2B33D",
-        danger="#F4685E",
-        hue_blue="#3D9AFF",
-        hue_violet="#9B7BF2",
-        hue_green="#3DD68C",
-        hue_amber="#F2B33D",
-        hue_rose="#FF7A8A",
-        hue_teal="#2FD4C4",
-        hue_slate="#7F8CA3",
-        chart_grid="#202733",
-        chart_track="#1A1F28",
-        overlay="#05070A",
-        scrollbar="#2A313D",
-        scrollbar_hover="#3A4454",
-        shadow="#05070A",
-    ),
-)
-
-OBSIDIAN: Final[Theme] = Theme(
-    key="obsidian",
-    name="Obsidian",
-    description="Near-black surfaces and higher contrast, for working at night.",
-    is_dark=True,
-    colors=ColorTokens(
-        background="#06080B",
-        surface="#0E1116",
-        surface_alt="#13171E",
-        surface_raised="#191E27",
-        surface_hover="#1D2430",
-        border="#1C222B",
-        border_strong="#2B3441",
-        divider="#171C24",
-        text_primary="#F1F5FA",
-        text_secondary="#96A2B4",
-        text_muted="#64707F",
-        text_on_accent="#050D18",
-        accent="#3D95FF",
-        accent_hover="#5FA8FF",
-        accent_pressed="#2579E6",
-        accent_soft="#111F33",
-        accent_border="#28415F",
-        secondary="#9578F5",
-        secondary_soft="#1C1A30",
-        success="#35CE84",
-        warning="#EDAE34",
-        danger="#F26055",
-        hue_blue="#4AA2FF",
-        hue_violet="#A287F7",
-        hue_green="#35CE84",
-        hue_amber="#EDAE34",
-        hue_rose="#FF7183",
-        hue_teal="#29CDBD",
-        hue_slate="#78859B",
-        chart_grid="#1A202A",
-        chart_track="#141921",
-        overlay="#000000",
-        scrollbar="#232A35",
-        scrollbar_hover="#333D4B",
-        shadow="#000000",
-    ),
-)
-
-DAYLIGHT: Final[Theme] = Theme(
-    key="daylight",
-    name="Daylight",
-    description="Light surfaces with the same blue identity, for bright rooms.",
+CITRUS: Final[Theme] = Theme(
+    key="citrus",
+    name="Citrus",
+    description="Paper-white surfaces, near-black type, and one lime that does the pointing.",
     is_dark=False,
     colors=ColorTokens(
-        background="#F3F5F9",
+        background="#F1F3EC",
         surface="#FFFFFF",
-        surface_alt="#F6F8FC",
+        surface_alt="#F7F9F1",
         surface_raised="#FFFFFF",
-        surface_hover="#EDF1F8",
-        border="#DEE4EE",
-        border_strong="#C3CCDB",
-        divider="#E6EBF3",
-        text_primary="#121722",
-        text_secondary="#4E5869",
-        text_muted="#7A8697",
-        text_on_accent="#FFFFFF",
-        accent="#1668E0",
-        accent_hover="#2B7BF2",
-        accent_pressed="#0F54BC",
-        accent_soft="#E6EFFD",
-        accent_border="#B9D2F8",
-        secondary="#6D4FD6",
-        secondary_soft="#EEEAFC",
-        success="#12855A",
-        warning="#A8711A",
-        danger="#C33C30",
-        hue_blue="#1668E0",
-        hue_violet="#6D4FD6",
-        hue_green="#12855A",
-        hue_amber="#A8711A",
-        hue_rose="#C8415A",
-        hue_teal="#0F7F7A",
-        hue_slate="#5C6779",
-        chart_grid="#E3E9F2",
-        chart_track="#EDF1F7",
-        overlay="#2A3344",
-        scrollbar="#CBD4E1",
-        scrollbar_hover="#AEB9CA",
-        shadow="#AEB7C6",
+        surface_hover="#ECEFE2",
+        border="#E3E7D9",
+        border_strong="#C9D0B8",
+        divider="#EAEDE2",
+        text_primary="#13170F",
+        text_secondary="#565C4E",
+        text_muted="#848A77",
+        text_on_accent="#141A08",
+        accent="#C8F24B",
+        accent_hover="#D5F96D",
+        accent_pressed="#B2DD36",
+        accent_soft="#EDFBCA",
+        accent_border="#D3EB97",
+        accent_ink="#41590F",
+        secondary="#2C3A1C",
+        secondary_soft="#E7EBDC",
+        success="#2F7D32",
+        warning="#A9700F",
+        danger="#C03A2B",
+        hue_blue="#2F62C4",
+        hue_violet="#6A4CC4",
+        hue_green="#2F7D32",
+        hue_amber="#A9700F",
+        hue_rose="#BE3F5C",
+        hue_teal="#0E7A72",
+        hue_slate="#5B6353",
+        chart_grid="#E5E9DB",
+        chart_track="#EDF0E3",
+        overlay="#191D12",
+        scrollbar="#D3D9C5",
+        scrollbar_hover="#BBC3A8",
+        shadow="#C6CDB6",
     ),
 )
 
-THEMES: Final[dict[str, Theme]] = {
-    GRAPHITE.key: GRAPHITE,
-    OBSIDIAN.key: OBSIDIAN,
-    DAYLIGHT.key: DAYLIGHT,
-}
+#: Every theme Pulse ships. There is one: the look is the product's, not a
+#: preference, and a second palette is a file away if that ever changes.
+THEMES: Final[dict[str, Theme]] = {CITRUS.key: CITRUS}
 
-DEFAULT_THEME_KEY: Final[str] = GRAPHITE.key
+DEFAULT_THEME_KEY: Final[str] = CITRUS.key
 
 
 def theme_for_key(key: str | None) -> Theme:
-    """Resolve a stored theme key, falling back to the default if unknown."""
+    """Resolve a stored theme key, falling back to the default if unknown.
+
+    A database written by an older build carries ``graphite`` or ``obsidian``
+    here. That is not an error to report at a student - the look simply
+    changed - so an unknown key quietly becomes the one theme there is.
+    """
     if key and key in THEMES:
         return THEMES[key]
     return THEMES[DEFAULT_THEME_KEY]
 
 
 def theme_choices() -> tuple[tuple[str, str], ...]:
-    """``(display name, key)`` pairs for the Settings page selector."""
+    """``(display name, key)`` pairs, for anything that offers a choice."""
     return tuple((theme.name, theme.key) for theme in THEMES.values())

@@ -29,7 +29,16 @@ LOG_BACKUP_COUNT: Final[int] = 3
 ENV_DATA_DIR: Final[str] = "PULSE_DATA_DIR"
 ENV_LOG_LEVEL: Final[str] = "PULSE_LOG_LEVEL"
 
-MIN_WINDOW_SIZE: Final[tuple[int, int]] = (1024, 680)
+#: The smallest the window goes, and it is a measured figure rather than a
+#: wish: at 860 every page lays out without cutting anything off, and below
+#: it the dashboard, the recovery check-in and the rule book start to. The
+#: layout sweep runs at exactly this width, so the number cannot quietly
+#: stop being true. Between here and ``WIDE_LAYOUT_WIDTH`` the sidebar
+#: shows icons only.
+MIN_WINDOW_SIZE: Final[tuple[int, int]] = (860, 560)
+#: At or above this width the sidebar carries its labels and the header
+#: shows the date beside the search box.
+WIDE_LAYOUT_WIDTH: Final[int] = 960
 DEFAULT_WINDOW_SIZE: Final[tuple[int, int]] = (1360, 860)
 
 #: Width of the invisible frame used for edge-resizing the frameless window.

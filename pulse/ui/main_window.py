@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QRect, QTimer, Qt
+from PySide6.QtCore import QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
@@ -18,6 +18,7 @@ from pulse.config.constants import (
     APP_DISPLAY_NAME,
     DEFAULT_WINDOW_SIZE,
     MIN_WINDOW_SIZE,
+    WIDE_LAYOUT_WIDTH,
     RESIZE_MARGIN,
 )
 from datetime import date
@@ -369,17 +370,71 @@ class MainWindow(QMainWindow):
         height = int(state.get("height", DEFAULT_WINDOW_SIZE[1]) or DEFAULT_WINDOW_SIZE[1])
         width = max(width, MIN_WINDOW_SIZE[0])
         height = max(height, MIN_WINDOW_SIZE[1])
-        self.resize(width, height)
 
         x, y = state.get("x"), state.get("y")
+        width, height = self.fit_to_screen(width, height, x, y)
+        self.resize(width, height)
+
         if isinstance(x, int) and isinstance(y, int) and self._is_on_a_screen(x, y, width, height):
-            self.move(x, y)
+            self.move(self._nudge_onto_screen(x, y, width, height))
         else:
             self._centre_on_screen()
 
         if state.get("maximised"):
             self.showMaximized()
         self._apply_maximised_property()
+
+    def fit_to_screen(
+        self, width: int, height: int, x: object = None, y: object = None
+    ) -> tuple[int, int]:
+        """Shrink a window size until it fits the screen it will open on.
+
+        Pulse draws its own title bar, so a window taller than the display
+        takes its close button off the bottom of the screen with it - and a
+        window you cannot close is not a small problem. Fitting the screen
+        therefore beats every other rule here, including the minimum size:
+        on a display smaller than that minimum the minimum is lowered to
+        match, and the layout does what it can with what is left.
+        """
+        screen = self._screen_for(x, y)
+        if screen is None:
+            return width, height
+        available = screen.availableGeometry()
+        # A little room for the taskbar's shadow and for the window to be
+        # grabbed and moved afterwards.
+        room_width = max(320, available.width() - 16)
+        room_height = max(240, available.height() - 16)
+
+        width = min(width, room_width)
+        height = min(height, room_height)
+        if width < self.minimumWidth() or height < self.minimumHeight():
+            self.setMinimumSize(
+                min(self.minimumWidth(), width), min(self.minimumHeight(), height)
+            )
+        return width, height
+
+    def _screen_for(self, x: object, y: object):
+        """The screen a window at ``x, y`` would open on, or the primary one."""
+        if isinstance(x, int) and isinstance(y, int):
+            found = QGuiApplication.screenAt(QPoint(x, y))
+            if found is not None:
+                return found
+        return QGuiApplication.primaryScreen()
+
+    def _nudge_onto_screen(self, x: int, y: int, width: int, height: int) -> QPoint:
+        """Pull a restored position back until the whole window is visible.
+
+        Overlapping a screen is not the same as being usable on it: a window
+        whose top edge sits above the desktop has its own title bar - and so
+        its close button - out of reach.
+        """
+        screen = self._screen_for(x, y)
+        if screen is None:
+            return QPoint(x, y)
+        available = screen.availableGeometry()
+        x = min(max(x, available.left()), max(available.left(), available.right() - width))
+        y = min(max(y, available.top()), max(available.top(), available.bottom() - height))
+        return QPoint(x, y)
 
     @staticmethod
     def _is_on_a_screen(x: int, y: int, width: int, height: int) -> bool:
@@ -413,6 +468,22 @@ class MainWindow(QMainWindow):
             )
         except Exception:  # pragma: no cover - never block shutdown on this
             logger.exception("Could not save the window position")
+
+    # ------------------------------------------------------------ narrowing
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001 - Qt naming
+        """Choose the layout the new width can carry.
+
+        Below ``WIDE_LAYOUT_WIDTH`` the sidebar drops to a rail of icons,
+        each of which keeps its label as a tooltip. The header narrows
+        itself: it reads its own width, which is the width it actually has
+        once the rail has taken its share.
+        """
+        super().resizeEvent(event)
+        self._apply_layout_mode(event.size().width())
+
+    def _apply_layout_mode(self, width: int) -> None:
+        self._sidebar.set_compact(width < WIDE_LAYOUT_WIDTH)
 
     # -------------------------------------------------------------- shutdown
 

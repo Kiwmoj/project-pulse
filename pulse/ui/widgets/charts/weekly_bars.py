@@ -123,7 +123,8 @@ class WeeklyActivityChart(pg.PlotWidget):
             if not bar.minutes:
                 brushes.append(QColor(colors.chart_track))
                 continue
-            color = QColor(colors.accent if bar.is_today else colors.hue_blue)
+            # Today in the accent, the rest of the week quiet behind it.
+            color = QColor(colors.accent if bar.is_today else colors.border_strong)
             if index == self._hovered:
                 color.setAlpha(_HOVER_ALPHA if not bar.is_today else 255)
             elif not bar.is_today:

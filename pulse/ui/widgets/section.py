@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QWidget
 
 from pulse.ui.navigation import PageSpec
 from pulse.ui.widgets.labels import caption, secondary, section_label, styled_label, title
+from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.layout_helpers import hbox, sync_height_for_width, vbox
 
 
@@ -20,11 +21,18 @@ class SectionHeader(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        layout = hbox(self, spacing=10)
-        layout.addWidget(section_label(text, parent=self))
+        # Side by side while there is room, and the hint drops to its own
+        # line when there is not. Laid out in a plain row the pair sets a
+        # minimum width for the whole page - the label and the hint are
+        # short, but together they are wider than a small window.
+        row = FlowRow(horizontal_spacing=10, vertical_spacing=2, parent=self)
+        layout = hbox(self, spacing=0)
+        layout.addWidget(row, 1)
+
+        row.add_widget(section_label(text, parent=row))
         if hint:
-            layout.addWidget(caption(hint, parent=self))
-        layout.addStretch(1)
+            row.add_widget(caption(hint, parent=row))
+        sync_height_for_width(self)
 
 
 def _same_words(left: str | None, right: str | None) -> bool:

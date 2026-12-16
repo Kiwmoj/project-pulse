@@ -36,7 +36,7 @@ class SparkBars(QWidget):
         *,
         height: int = 64,
         unit: str = "XP",
-        accent_role: str = "accent",
+        accent_role: str = "accent_fill",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
