@@ -1,0 +1,163 @@
+"""Server configuration, read from the environment.
+
+Every value that differs between a laptop and a real deployment lives here,
+and nothing secret is ever written into the repository. The rule the rest of
+the server relies on: :func:`load_settings` refuses to return a configuration
+that would be unsafe in production rather than quietly substituting a default.
+A server that will not start is a problem you find once; a server running on a
+development signing key is a problem you find when somebody forges a token.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# Registration is refused below this age. 13 is the floor set by COPPA in the
+# United States for collecting personal information without verifiable
+# parental consent.
+DEFAULT_MIN_AGE = 13
+
+# Between the minimum age and this one, an account is created but stays
+# unconfirmed until a guardian approves it. 16 is the GDPR default; member
+# states may set it as low as 13, so the operator can lower it.
+DEFAULT_CONSENT_AGE = 16
+
+DEV_SECRET = "development-only-not-a-real-secret"
+
+
+class ConfigError(RuntimeError):
+    """The environment does not describe a server that can safely run."""
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _integer(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number, not {raw!r}") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Everything the server needs to know about where it is running."""
+
+    secret_key: str
+    database_path: Path
+    base_url: str
+    dev_mode: bool
+    access_token_minutes: int
+    refresh_token_days: int
+    min_age: int
+    consent_age: int
+    registration_open: bool
+    accept_telemetry: bool
+    smtp_host: str | None
+    smtp_port: int
+    smtp_user: str | None
+    smtp_password: str | None = field(repr=False, default=None)
+    smtp_sender: str | None = None
+    smtp_use_tls: bool = True
+
+    @property
+    def can_send_email(self) -> bool:
+        return bool(self.smtp_host and self.smtp_sender)
+
+    def link(self, path: str) -> str:
+        """Absolute URL for a link that goes out in an email."""
+        return f"{self.base_url.rstrip('/')}/{path.lstrip('/')}"
+
+
+def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
+    """Build settings from the environment, refusing unsafe combinations."""
+    env = os.environ if environ is None else environ
+    previous = dict(os.environ)
+    if environ is not None:
+        os.environ.clear()
+        os.environ.update(environ)
+    try:
+        dev_mode = _flag("PULSE_DEV_MODE")
+        secret = env.get("PULSE_SECRET_KEY", "").strip()
+
+        if not secret:
+            if not dev_mode:
+                raise ConfigError(
+                    "PULSE_SECRET_KEY is not set. Generate one with\n"
+                    "    python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n"
+                    "and set it in the environment. Without it every access "
+                    "token this server issues could be forged by anyone who "
+                    "reads the source."
+                )
+            secret = DEV_SECRET
+        if not dev_mode and secret == DEV_SECRET:
+            raise ConfigError(
+                "PULSE_SECRET_KEY is still the development placeholder. "
+                "Set a real one before running outside development."
+            )
+        if not dev_mode and len(secret) < 32:
+            raise ConfigError(
+                f"PULSE_SECRET_KEY is only {len(secret)} characters. Use at "
+                "least 32 so it cannot be guessed."
+            )
+
+        base_url = env.get("PULSE_BASE_URL", "http://127.0.0.1:8000").strip()
+        if not dev_mode and not base_url.startswith("https://"):
+            raise ConfigError(
+                f"PULSE_BASE_URL is {base_url!r}. Outside development it must "
+                "be an https:// address: tokens and passwords travel over it."
+            )
+
+        min_age = _integer("PULSE_MIN_AGE", DEFAULT_MIN_AGE)
+        consent_age = _integer("PULSE_CONSENT_AGE", DEFAULT_CONSENT_AGE)
+        if min_age < DEFAULT_MIN_AGE:
+            raise ConfigError(
+                f"PULSE_MIN_AGE is {min_age}. Collecting personal information "
+                f"from children under {DEFAULT_MIN_AGE} requires verifiable "
+                "parental consent that this server does not implement."
+            )
+        if consent_age < min_age:
+            raise ConfigError(
+                f"PULSE_CONSENT_AGE ({consent_age}) is below PULSE_MIN_AGE "
+                f"({min_age}), which would leave nobody needing consent."
+            )
+
+        default_db = Path(env.get("PULSE_SERVER_DATA", ".")) / "pulse-server.db"
+
+        return Settings(
+            secret_key=secret,
+            database_path=Path(env.get("PULSE_DATABASE", str(default_db))),
+            base_url=base_url,
+            dev_mode=dev_mode,
+            access_token_minutes=_integer("PULSE_ACCESS_MINUTES", 15),
+            refresh_token_days=_integer("PULSE_REFRESH_DAYS", 30),
+            min_age=min_age,
+            consent_age=consent_age,
+            registration_open=_flag("PULSE_REGISTRATION_OPEN", True),
+            accept_telemetry=_flag("PULSE_ACCEPT_TELEMETRY", True),
+            smtp_host=env.get("PULSE_SMTP_HOST") or None,
+            smtp_port=_integer("PULSE_SMTP_PORT", 587),
+            smtp_user=env.get("PULSE_SMTP_USER") or None,
+            smtp_password=env.get("PULSE_SMTP_PASSWORD") or None,
+            smtp_sender=env.get("PULSE_SMTP_SENDER") or None,
+            smtp_use_tls=_flag("PULSE_SMTP_TLS", True),
+        )
+    finally:
+        if environ is not None:
+            os.environ.clear()
+            os.environ.update(previous)
+
+
+def generate_secret() -> str:
+    """A signing key suitable for PULSE_SECRET_KEY."""
+    return secrets.token_urlsafe(48)

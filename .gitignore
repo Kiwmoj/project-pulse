@@ -17,3 +17,9 @@ shots/
 packaging/store-identity.json
 packaging/*.pfx
 .sdk/
+
+# The account server reads its signing key and SMTP password from the
+# environment. A filled-in .env holds both, so it never gets committed.
+.env
+*.env
+!*.env.example
