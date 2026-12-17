@@ -100,7 +100,12 @@ class Sidebar(QFrame):
         container.setObjectName("SidebarFooter")
         layout = vbox(container, margins=(2, 8, 2, 0), spacing=1)
         layout.addWidget(caption(f"Version {APP_VERSION}", parent=container))
-        layout.addWidget(caption("All data stored on this device", parent=container))
+        # Not a fixed string any more. It said "All data stored on this
+        # device", which stopped being true the moment accounts arrived, and a
+        # footer that quietly lies about where a student's records are is
+        # worse than no footer.
+        self._storage_note = caption("All data stored on this device", parent=container)
+        layout.addWidget(self._storage_note)
         return container
 
     def _refresh_brand(self) -> None:
@@ -111,6 +116,18 @@ class Sidebar(QFrame):
     @property
     def is_compact(self) -> bool:
         return self._compact
+
+    def set_storage_note(self, *, signed_in: bool, email: str | None = None) -> None:
+        """Say where the records are, truthfully.
+
+        Signed in, a copy is on a server, and the footer has to admit it.
+        """
+        if signed_in:
+            self._storage_note.setText(
+                f"Stored here, copied to your account{f' ({email})' if email else ''}"
+            )
+        else:
+            self._storage_note.setText("All data stored on this device")
 
     def set_compact(self, compact: bool) -> None:
         """Drop to a rail of icons, or come back to the full sidebar."""

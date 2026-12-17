@@ -13,6 +13,8 @@ leaving a half-built window on screen.
 
 from __future__ import annotations
 
+import time
+
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -114,6 +116,7 @@ class PulseApplication:
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         """Full start-up, event loop, and ordered shutdown."""
+        started_at = time.perf_counter()
         self.configure_logging()
         app = self.create_qt_application(argv)
         install_excepthook(self._report_unexpected_error)
@@ -135,12 +138,53 @@ class PulseApplication:
 
         window.show()
         logger.info("Interface ready")
+        # After the window is up, never before it: a notice shown over a blank
+        # screen is a notice nobody reads.
+        self._ask_about_reporting(window)
+        self._report_start(started_at)
         try:
             exit_code = app.exec()
         finally:
             self.shutdown()
         logger.info("%s exited with code %s", APP_DISPLAY_NAME, exit_code)
         return int(exit_code)
+
+
+    # -------------------------------------------------------- usage reports
+
+    def _ask_about_reporting(self, window) -> None:
+        """Show the reporting notice once, on the first start that can.
+
+        Reporting stays off until this has been answered, so there is no window
+        in which PULSE is collecting because the dialog has not appeared yet.
+        A student who closes it without choosing is asked again next time,
+        which is the right way round: silence is not consent.
+        """
+        services = getattr(self, "services", None)
+        if services is None or services.telemetry.notice_seen():
+            return
+        try:
+            from pulse.ui.dialogs.reporting_notice import ReportingNotice
+
+            dialog = ReportingNotice(self.theme, parent=window)
+            if dialog.exec():
+                services.telemetry.record_notice_shown(enabled=dialog.enabled)
+                logger.info(
+                    "Usage reporting %s by the student",
+                    "allowed" if dialog.enabled else "declined",
+                )
+        except Exception:  # noqa: BLE001 - a notice must never stop the app
+            logger.exception("Could not show the usage-reporting notice")
+
+    def _report_start(self, started_at: float) -> None:
+        services = getattr(self, "services", None)
+        if services is None:
+            return
+        services.telemetry.record(
+            "app_started",
+            cold_start_ms=int((time.perf_counter() - started_at) * 1000),
+            schema_version=self.data.db.schema_version,
+        )
 
     def shutdown(self) -> None:
         """Release the database. Safe to call more than once."""

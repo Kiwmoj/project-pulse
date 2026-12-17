@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         root_layout = hbox(self._root, margins=0, spacing=0)
 
         self._sidebar = Sidebar(self._theme, parent=self._root)
+        self._refresh_storage_note()
         self._sidebar.page_requested.connect(self.navigate)
         root_layout.addWidget(self._sidebar)
 
@@ -201,9 +202,12 @@ class MainWindow(QMainWindow):
                 self._settings,
                 self._data,
                 backups=self._services.backups,
+                accounts=self._services.accounts,
+                telemetry=self._services.telemetry,
                 parent=self,
             )
             page.preferences_changed.connect(self._on_preferences_changed)
+            page.account_changed.connect(self._refresh_storage_note)
             page.data_restored.connect(self._on_data_restored)
             page.profile_changed.connect(self._refresh_dashboard)
             page.profile_changed.connect(self._refresh_profile)
@@ -232,6 +236,17 @@ class MainWindow(QMainWindow):
         search_shortcut.activated.connect(self._header.focus_search)
 
     # ------------------------------------------------------------ navigation
+
+    def _refresh_storage_note(self) -> None:
+        """Keep the sidebar honest about where this student's records are."""
+        accounts = getattr(self._services, "accounts", None)
+        if accounts is None:
+            return
+        account = accounts.account()
+        signed_in = bool(account and account.signed_in)
+        self._sidebar.set_storage_note(
+            signed_in=signed_in, email=account.email if signed_in else None
+        )
 
     def navigate(self, page_key: str, *, remember: bool = True) -> None:
         """Show the page for ``page_key``, or the Command Center if unknown."""

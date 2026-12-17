@@ -8,9 +8,11 @@ needs from it and nothing else.
 
 from __future__ import annotations
 
+import platform
 from dataclasses import dataclass
 
 from pulse.data.context import DataContext
+from pulse.services.account_service import AccountService
 from pulse.services.achievement_service import AchievementService
 from pulse.services.activity_service import ActivityService
 from pulse.services.dashboard_service import DashboardService
@@ -27,10 +29,31 @@ from pulse.services.schedule_service import ScheduleService
 from pulse.services.search_service import SearchService
 from pulse.services.settings_service import SettingsService
 from pulse.services.study_service import StudyService
+from pulse.services.sync_service import SyncService
+from pulse.services.telemetry_service import TelemetryService
 from pulse.services.strength_service import StrengthService
 from pulse.services.training_service import TrainingService
 from pulse.services.treadmill_service import TreadmillService
 from pulse.services.xp_service import XPService
+
+
+def device_label() -> str:
+    """A name for this computer, for the account's list of signed-in devices.
+
+    Deliberately *not* the machine's hostname. Hostnames carry names -
+    "surya-PC", "SCHOOL-LAB-12" - and sending one would put the student's name,
+    or their school's, on a server that has no use for either. This project's
+    rule is no unnecessary personal data, and a hostname is unnecessary: what
+    the list has to answer is "which of my computers is this", and the kind of
+    machine plus the time it signed in answers that.
+    """
+    system = platform.system()
+    known = {
+        "Windows": "Windows computer",
+        "Darwin": "Mac",
+        "Linux": "Linux computer",
+    }
+    return known.get(system, system or "Unknown computer")[:120]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,11 +81,18 @@ class Services:
     journey: JourneyService
     reports: ReportService
     backups: BackupService
+    #: Syncing and usage reports. Both do nothing at all until the student
+    #: signs in or agrees to reporting, so they are always built: the parts of
+    #: the interface that offer them need something to ask.
+    sync: SyncService
+    accounts: AccountService
+    telemetry: TelemetryService
 
     @classmethod
     def build(cls, data: DataContext, settings: SettingsService | None = None) -> "Services":
         """Construct the full set against one open database."""
         prefs = settings or SettingsService(data)
+        sync = SyncService(data)
         schedule = ScheduleService(data)
         xp = XPService(data)
         strength = StrengthService(data)
@@ -94,4 +124,7 @@ class Services:
             journey=JourneyService(data, strength),
             reports=ReportService(data),
             backups=BackupService(data),
+            sync=sync,
+            accounts=AccountService(sync, device_label=device_label()),
+            telemetry=TelemetryService(data, prefs),
         )

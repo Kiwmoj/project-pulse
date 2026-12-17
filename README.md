@@ -756,16 +756,37 @@ run on iPhone or iPad.
 ## Privacy
 
 Pulse is built for school students, so the privacy properties are
-architectural rather than promised:
+architectural rather than promised. **This section changed when accounts were
+added**, and the honest version is below; `docs/privacy.md` is the long form,
+with the file and function names so each claim can be checked against the code.
 
-* **It has no network code at all.** No HTTP client, no socket, no telemetry,
-  no update check - the dependency list is PySide6, Pydantic and PyQtGraph.
-  An acceptance check drives the window with `socket.socket` replaced by one
-  that raises, and nothing calls it.
-* **There is no account.** Nothing to sign up for, no password, no email
-  address. The only thing Pulse asks for is a display name, for the greeting.
-* **Nothing is shared.** No schedule is published, there is no leaderboard,
-  and nothing compares one student with another anywhere in the application.
+**Without an account, a fresh install talks to nothing.** No licence check, no
+update check, no analytics endpoint. It opens no connection at all until a
+student either signs in or agrees to usage reports, and if they do neither it
+never opens one. That used to be guaranteed by there being no network code;
+now it is guaranteed by `tests/test_no_network_until_asked.py`, which replaces
+the socket constructor with one that raises, builds the whole interface, opens
+every page, and fails if anything tried to connect.
+
+* **An account is optional and does one thing.** It keeps a copy of a
+  student's records on a Pulse server so they can sign in on another computer
+  and find their work. Pulse does not need one, nothing is gated behind one,
+  and signing out never removes anything from the computer.
+* **There is no default server and no Pulse-operated one.** The address is
+  typed in by the student, Pulse only ever talks to that one, and if nobody has
+  typed one there is nowhere for anything to go.
+* **Accounts are refused under 13**, and between 13 and 15 an account does
+  nothing until a parent or guardian follows an emailed link. Only the birth
+  *year* is asked for, never a full date, and age is worked out erring young.
+* **Preferences are not synced.** The window position and the chosen theme
+  belong to the computer, not the student.
+* **Usage reports collect nothing before the student has been told**, nothing
+  when switched off, and no field that could hold writing is ever declared -
+  a test asserts no event declares `notes`, `title`, `text`, `body`,
+  `message`, `name` or `email`. An install is sixteen random hex characters,
+  replaceable from Settings, and never the hostname or the username.
+* **Nothing is shared between students.** No published schedule, no
+  leaderboard, and nothing anywhere compares one student with another.
 * **Nothing is collected that is not used.** Every stored field is something
   the student entered to make a feature work. (The `user_profiles` table
   carries `grade_level` and `birth_year` columns from the first migration
@@ -775,6 +796,13 @@ architectural rather than promised:
   control you drive - see *Your data* above.
 * **Notifications are not implemented**, so nothing is pushed at a student
   and there is no permission for anything to ask for.
+
+What Pulse cannot promise: it cannot protect a student from whoever
+administers their computer, or from whoever runs the server they sign in to -
+anyone with that server's database can read every synced record on it,
+journal entries included. Refresh tokens sit in the local database in plain
+text, which is the same boundary as the records already in that file. Nothing
+is encrypted at rest, on either side.
 
 ---
 
@@ -809,6 +837,35 @@ session.
 
 ---
 
+## Accounts and syncing
+
+Optional, off by default, and documented separately because running the server
+side is a commitment rather than a setup step.
+
+* **[docs/account-server.md](docs/account-server.md)** - what the server holds,
+  how to run it, and what you take on by running one for other people's
+  children.
+* **[docs/privacy.md](docs/privacy.md)** - what Pulse holds and where, with the
+  file and function names so each claim can be checked against the code.
+
+To try it on your own machine:
+
+```powershell
+python -m pip install -r server/requirements.txt
+```
+
+```powershell
+$env:PULSE_DEV_MODE = '1'; python -m pulse_server --port 8042
+```
+
+Then **Settings → Your account → Create an account**, with
+`http://127.0.0.1:8042` as the address. Development mode writes the
+confirmation and guardian-consent emails to the log instead of sending them,
+and `/dev/links` lists them so the whole flow can be walked through without an
+email account.
+
+---
+
 ## Known limitations
 
 Stated plainly, because a build that hides these is not finished:
@@ -840,6 +897,33 @@ Stated plainly, because a build that hides these is not finished:
   rule book overflow. On a display smaller than that the window is fitted to
   the screen anyway - a window that cannot be closed is the worse fault -
   and those three pages will cut off at the right.
+* **Accounts and syncing have never run against a server on the open
+  internet.** The server is tested end to end - 180 tests, plus the whole flow
+  driven over real HTTP against `python -m pulse_server` on a laptop - but
+  nothing has been deployed, no email has been sent through a real SMTP
+  provider, and no guardian has ever clicked a consent link in a real inbox.
+  Until somebody runs one, treat accounts as working-but-unproven.
+* **Nobody is running a Pulse server.** There is no default address, no
+  hosted instance, and no plan for one in this repository. Accounts do nothing
+  until somebody follows `docs/account-server.md` and stands one up, which is
+  a commitment to holding children's data, not a deployment step.
+* **Syncing resolves conflicts by taking the later edit.** The value that lost
+  is kept on the server in `sync_conflicts` rather than discarded, but no
+  screen shows it to the student yet: they would have to ask whoever runs the
+  server. Two computers editing the same record, offline, is therefore quiet
+  rather than silent.
+* **A record whose parent has not arrived waits.** Pulling a logged set before
+  its activity leaves the set unapplied and reported, and it lands on the next
+  sync. Correct, and occasionally means a sync says "1 waiting on other
+  records" for a round.
+* **Refresh tokens are stored in the local database in plain text.** Anyone
+  who can read the database file can use the account until the token is
+  revoked. That is the same boundary as the records already in that file, so
+  an OS keychain would be protecting the key to an open door - but it is a
+  real limitation, not a non-issue.
+* **The usage-report rate limiter is in-process.** It stops one machine
+  hammering the endpoint; it does not survive running more than one server
+  worker, and the deployment guide says where the limit belongs instead.
 * **No automated test drives the packaged executable's window.** The twelve
   acceptance checks run against the same code the executable is built from;
   the executable itself was verified by hand - it starts, creates and migrates

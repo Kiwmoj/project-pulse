@@ -1,19 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   What the sandboxed application is allowed to do, for a Mac App Store
-  build. Two keys, and the second one is the only thing Pulse asks for
-  beyond its own container:
+  build. Three keys, and each one is there for a reason a reviewer can
+  check against the code:
 
     app-sandbox                     required by the App Store.
+
     files.user-selected.read-write  so "Save a backup", "Export as CSV" and
                                     "Restore from a backup" can write to and
                                     read the file the student picks in the
                                     open or save panel - and nothing else.
 
-  There is deliberately no network entitlement. A sandboxed application
-  without one cannot open a connection even if some future code tried to,
-  so "it never leaves this computer" is enforced by macOS rather than
-  promised by us.
+    network.client                  so the optional account can reach the
+                                    PULSE server the student typed into
+                                    Settings. Outgoing only: there is no
+                                    network.server key, so nothing can
+                                    connect *to* this application.
+
+  The network entitlement is new, and it is worth being plain about what it
+  changed. Until PULSE had accounts there was none, and "it never leaves this
+  computer" was enforced by macOS rather than promised by us. That is no
+  longer true, and no entitlement file can make it true again: an application
+  that can sync is an application that can talk.
+
+  What is still true, and is enforced in the code rather than here:
+
+    * PULSE opens no connection at all until a student signs in or agrees to
+      usage reports. A fresh install talks to nothing.
+    * There is no default server. The address is typed in by the student, and
+      PULSE only ever talks to that one.
+    * Signing out, or switching reporting off, stops it again.
+
+  If you are packaging a build that should not be able to sync at all - a
+  school that wants the local-only version - delete the network.client key
+  below. The application notices it cannot connect and says so; nothing else
+  breaks, because every other feature works without an account.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -21,6 +42,8 @@
     <key>com.apple.security.app-sandbox</key>
     <true/>
     <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <key>com.apple.security.network.client</key>
     <true/>
 </dict>
 </plist>

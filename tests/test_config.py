@@ -122,10 +122,17 @@ def test_the_macos_bundle_is_described_consistently() -> None:
 
 
 def test_the_sandbox_asks_for_nothing_it_does_not_need() -> None:
-    """The entitlements are the promise that nothing leaves the computer.
+    """The entitlements say what PULSE can do, and nothing more.
 
-    A network entitlement here would make "it never leaves this computer" a
-    claim rather than something macOS enforces, so its absence is asserted.
+    This test changed when accounts were added. It used to assert that no
+    network entitlement existed at all, which was the mechanism behind "it
+    never leaves this computer": macOS enforced it rather than us promising
+    it. An application that can sync is an application that can talk, so that
+    is gone and cannot be got back.
+
+    What is still asserted is the shape of what remains: outgoing connections
+    only, no camera or microphone, no address book or calendar. Nothing can
+    connect *to* PULSE, because there is no network.server key.
     """
     root = Path(__file__).resolve().parent.parent / "packaging" / "macos"
     with (root / "Pulse.entitlements").open("rb") as handle:
@@ -133,7 +140,10 @@ def test_the_sandbox_asks_for_nothing_it_does_not_need() -> None:
 
     assert entitlements["com.apple.security.app-sandbox"] is True
     assert entitlements["com.apple.security.files.user-selected.read-write"] is True
-    assert not any("network" in key for key in entitlements)
+    # Outgoing, for the optional account server.
+    assert entitlements["com.apple.security.network.client"] is True
+    # Nothing may dial in.
+    assert "com.apple.security.network.server" not in entitlements
     assert not any(
         key.startswith("com.apple.security.device") for key in entitlements
     )

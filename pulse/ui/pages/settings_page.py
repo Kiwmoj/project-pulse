@@ -30,7 +30,10 @@ from pulse.config.constants import APP_PHASE, APP_VERSION
 from pulse.core.errors import PulseError
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
+from pulse.services.account_service import AccountService, SyncReport
 from pulse.services.backup_service import BackupService, ErasePlan, RestorePlan
+from pulse.services.remote import RemoteClient, RemoteError
+from pulse.services.telemetry_service import TelemetryService
 from pulse.services.settings_service import WEEK_START_CHOICES, SettingsService
 from pulse.ui.export import write_text
 from pulse.ui.navigation import NAV_PAGES, PageSpec
@@ -41,7 +44,11 @@ from pulse.ui.widgets.flow_row import FlowRow
 from pulse.ui.widgets.labels import caption, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import divider, hbox, sync_height_for_width, vbox
 from pulse.ui.widgets.section import PageHeader
+from pulse.ui.dialogs.account_dialog import CREATE, SIGN_IN, AccountDialog
 from pulse.ui.dialogs.confirm import confirm
+from pulse.ui.dialogs.feedback_dialog import FeedbackDialog
+from pulse.ui.dialogs.reporting_notice import ReportingNotice
+from pulse.ui.work import Worker
 from pulse.ui.pages.base_page import BasePage
 
 logger = get_logger(__name__)
@@ -73,6 +80,9 @@ class SettingsPage(BasePage):
     profile_changed = Signal()
     #: Records were replaced wholesale by a restore: everything must re-read.
     data_restored = Signal()
+    #: Signed in or out. The shell's footer says where the records are, and
+    #: has to stop saying "all data stored on this device" once that is false.
+    account_changed = Signal()
 
     def __init__(
         self,
@@ -82,19 +92,26 @@ class SettingsPage(BasePage):
         data: DataContext,
         *,
         backups: BackupService | None = None,
+        accounts: AccountService | None = None,
+        telemetry: TelemetryService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(spec, theme, parent=parent)
         self._settings = settings
         self._data = data
         self._backups = backups or BackupService(data)
+        self._accounts = accounts
+        self._telemetry = telemetry
+        self._worker = Worker(self)
 
         self.add_widget(
             PageHeader(
                 "Settings",
                 description=(
-                    "Appearance and preferences are stored in your local Pulse database "
-                    "and applied the moment you change them."
+                    "Appearance and preferences are stored in your local Pulse "
+                    "database and applied the moment you change them. An "
+                    "account and usage reports are both optional and both off "
+                    "until you turn them on."
                 ),
                 eyebrow="Settings",
                 shell=self._spec,
@@ -104,6 +121,10 @@ class SettingsPage(BasePage):
         self.add_widget(self._build_appearance_card())
         self.add_widget(self._build_preferences_card())
         self.add_widget(self._build_storage_card())
+        if self._accounts is not None:
+            self.add_widget(self._build_account_card())
+        if self._telemetry is not None:
+            self.add_widget(self._build_reporting_card())
         self.add_widget(self._build_data_card())
         self.add_widget(self._build_about_card())
         self.add_stretch()
@@ -376,6 +397,351 @@ class SettingsPage(BasePage):
     # ----------------------------------------------------------------- about
 
     # ------------------------------------------------------------- your data
+
+
+    # --------------------------------------------------------------- account
+
+    def _build_account_card(self) -> Card:
+        """Signing in, and what signing in actually does.
+
+        The wording matters as much as the buttons. A student who sees
+        "Sign in" at the top of a settings page reasonably assumes the
+        application needs it, and PULSE does not: an account copies records to
+        a server so a second computer can find them, and nothing else.
+        """
+        card = Card(
+            "Your account",
+            "Optional - for using PULSE on more than one computer",
+            theme=self.theme,
+            icon_name="users",
+            parent=self,
+        )
+        card.add_widget(
+            secondary(
+                "PULSE works with no account at all, and everything you record "
+                "is kept in the database on this computer either way. An "
+                "account keeps a copy on a PULSE server as well, so you can "
+                "sign in somewhere else and find your work there. Signing out "
+                "never removes anything from this computer.",
+                parent=card,
+                wrap=True,
+            )
+        )
+
+        self._account_status = _status_label(card, wrap=True)
+        card.add_widget(self._account_status)
+
+        self._account_actions = FlowRow(
+            horizontal_spacing=8, vertical_spacing=8, parent=card
+        )
+        self._sign_in_button = QPushButton("Sign in", card)
+        self._sign_in_button.setObjectName("GhostButton")
+        self._sign_in_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sign_in_button.clicked.connect(lambda: self._open_account(SIGN_IN))
+
+        self._create_button = QPushButton("Create an account", card)
+        self._create_button.setObjectName("GhostButton")
+        self._create_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._create_button.clicked.connect(lambda: self._open_account(CREATE))
+
+        self._sync_button = QPushButton("Sync now", card)
+        self._sync_button.setObjectName("GhostButton")
+        self._sync_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sync_button.clicked.connect(self._sync_now)
+
+        self._sign_out_button = QPushButton("Sign out", card)
+        self._sign_out_button.setObjectName("GhostButton")
+        self._sign_out_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sign_out_button.clicked.connect(self._sign_out)
+
+        self._account_actions.add_widgets(
+            [
+                self._sign_in_button,
+                self._create_button,
+                self._sync_button,
+                self._sign_out_button,
+            ]
+        )
+        card.add_widget(self._account_actions)
+
+        self._sync_status = _status_label(card, wrap=True)
+        card.add_widget(self._sync_status)
+        self._refresh_account()
+        return card
+
+    def _refresh_account(self) -> None:
+        if self._accounts is None:
+            return
+        summary = self._accounts.summary()
+        signed_in = bool(summary.get("signed_in"))
+        self.account_changed.emit()
+        self._sign_in_button.setVisible(not signed_in)
+        self._create_button.setVisible(not signed_in)
+        self._sync_button.setVisible(signed_in)
+        self._sign_out_button.setVisible(signed_in)
+
+        if not signed_in:
+            _say(
+                self._account_status,
+                "Not signed in. Everything you record stays on this computer.",
+            )
+        else:
+            waiting = int(summary.get("waiting_to_send") or 0)
+            when = summary.get("last_sync_at") or "never"
+            bits = [f"Signed in as {summary.get('email')} on {summary.get('server')}."]
+            bits.append(f"Last synced: {when}.")
+            if waiting:
+                bits.append(
+                    f"{waiting} record{'s' if waiting != 1 else ''} waiting to be sent."
+                )
+            else:
+                bits.append("Nothing is waiting to be sent.")
+            _say(self._account_status, " ".join(bits))
+        if summary.get("last_error"):
+            _say(self._sync_status, str(summary["last_error"]))
+
+    def _open_account(self, mode: str) -> None:
+        if self._accounts is None:
+            return
+        dialog = AccountDialog(self.theme, self._accounts, mode=mode, parent=self)
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            next_step = dialog.outcome.get("next_step")
+            if next_step == "guardian_consent":
+                _say(
+                    self._sync_status,
+                    "Account created. We have emailed a parent or guardian a "
+                    "link to approve it, and emailed you a link to confirm "
+                    "your address. Nothing syncs until both are done - your "
+                    "records are on this computer meanwhile.",
+                )
+            elif next_step == "verify_email":
+                _say(
+                    self._sync_status,
+                    "Account created. Check your email for a link to confirm "
+                    "the address, then press Sync now.",
+                )
+            else:
+                _say(self._sync_status, "Signed in.")
+                self._sync_now()
+        self._refresh_account()
+
+    def _sync_now(self) -> None:
+        if self._accounts is None or self._worker.busy:
+            return
+        self._sync_button.setEnabled(False)
+        _say(self._sync_status, "Syncing…")
+        self._worker.run(
+            self._accounts.sync_now,
+            on_done=self._synced,
+            on_failed=self._sync_failed,
+        )
+
+    def _synced(self, report: SyncReport) -> None:
+        self._sync_button.setEnabled(True)
+        _say(self._sync_status, report.describe())
+        if report.skipped:
+            logger.info("Sync left %d records waiting on others", len(report.skipped))
+        self._refresh_account()
+
+    def _sync_failed(self, error: Exception) -> None:
+        self._sync_button.setEnabled(True)
+        _say(
+            self._sync_status,
+            f"{getattr(error, 'message', str(error))} Nothing on this computer "
+            "has changed.",
+        )
+        self._refresh_account()
+
+    def _sign_out(self) -> None:
+        if self._accounts is None:
+            return
+        waiting = int(self._accounts.summary().get("waiting_to_send") or 0)
+        warning = (
+            f"\n\n{waiting} record{'s' if waiting != 1 else ''} have not been "
+            "sent to the server yet. They stay on this computer and will be "
+            "sent when you sign in again."
+            if waiting
+            else ""
+        )
+        if not confirm(
+            self.theme,
+            title="Sign out of PULSE?",
+            question=(
+                "Your records stay on this computer and nothing is deleted "
+                "anywhere." + warning
+            ),
+            confirm_text="Sign out",
+            parent=self,
+        ):
+            return
+        self._worker.run(
+            self._accounts.sign_out,
+            on_done=lambda _: (_say(self._sync_status, "Signed out."), self._refresh_account()),
+            on_failed=lambda e: (_say(self._sync_status, str(e)), self._refresh_account()),
+        )
+
+    # ------------------------------------------------------------- reporting
+
+    def _build_reporting_card(self) -> Card:
+        card = Card(
+            "Reports about PULSE itself",
+            "What gets sent, and the switch that stops it",
+            theme=self.theme,
+            icon_name="inbox",
+            parent=self,
+        )
+        card.add_widget(
+            secondary(
+                "PULSE can send a short report about how the application is "
+                "behaving - which screens you open, how fast they draw, and "
+                "where it fails - so the people building it find out when it "
+                "breaks. It never sends anything you have written, your name, "
+                "your email address, or your records themselves.",
+                parent=card,
+                wrap=True,
+            )
+        )
+
+        self._reporting_box = QCheckBox("Send reports about PULSE automatically", card)
+        self._reporting_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reporting_box.toggled.connect(self._reporting_toggled)
+        card.add_widget(self._reporting_box)
+
+        self._reporting_status = _status_label(card, wrap=True)
+        card.add_widget(self._reporting_status)
+
+        row = FlowRow(horizontal_spacing=8, vertical_spacing=8, parent=card)
+        read = QPushButton("Read what is sent", card)
+        read.setObjectName("GhostButton")
+        read.setCursor(Qt.CursorShape.PointingHandCursor)
+        read.clicked.connect(self._show_reporting_notice)
+
+        feedback = QPushButton("Send feedback", card)
+        feedback.setObjectName("GhostButton")
+        feedback.setCursor(Qt.CursorShape.PointingHandCursor)
+        feedback.clicked.connect(self._open_feedback)
+
+        forget = QPushButton("Erase what this copy has sent", card)
+        forget.setObjectName("GhostButton")
+        forget.setCursor(Qt.CursorShape.PointingHandCursor)
+        forget.setToolTip(
+            "Asks the server to delete every report this installation has ever "
+            "sent, and replaces this copy's id."
+        )
+        forget.clicked.connect(self._forget_reports)
+        row.add_widgets([read, feedback, forget])
+        card.add_widget(row)
+
+        self._refresh_reporting()
+        return card
+
+    def _refresh_reporting(self) -> None:
+        if self._telemetry is None:
+            return
+        state = self._telemetry.state()
+        self._reporting_box.blockSignals(True)
+        self._reporting_box.setChecked(state.collecting)
+        self._reporting_box.blockSignals(False)
+        if not state.notice_seen:
+            _say(
+                self._reporting_status,
+                "Nothing has been collected yet. PULSE will ask before it "
+                "starts.",
+            )
+        elif state.enabled:
+            waiting = state.queued
+            _say(
+                self._reporting_status,
+                f"On. This copy is {state.install_id}."
+                + (f" {waiting} report(s) waiting to be sent." if waiting else ""),
+            )
+        else:
+            _say(self._reporting_status, "Off. Nothing is being collected or sent.")
+
+    def _reporting_toggled(self, on: bool) -> None:
+        if self._telemetry is None:
+            return
+        if on and not self._telemetry.notice_seen():
+            self._show_reporting_notice()
+            self._refresh_reporting()
+            return
+        self._telemetry.set_enabled(on)
+        self._refresh_reporting()
+
+    def _show_reporting_notice(self) -> None:
+        if self._telemetry is None:
+            return
+        dialog = ReportingNotice(self.theme, parent=self)
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._telemetry.record_notice_shown(enabled=dialog.enabled)
+        self._refresh_reporting()
+
+    def _client(self) -> RemoteClient | None:
+        if self._accounts is None:
+            return None
+        return RemoteClient(self._accounts.server_url())
+
+    def _open_feedback(self) -> None:
+        client = self._client()
+        if client is None or self._telemetry is None:
+            return
+        token = None
+        if self._accounts is not None and self._accounts.signed_in():
+            try:
+                token = self._accounts.access_token()
+            except RemoteError:
+                token = None
+        dialog = FeedbackDialog(
+            self.theme, self._telemetry, client, token=token, parent=self
+        )
+        if dialog.exec() == dialog.DialogCode.Accepted and dialog.sent:
+            _say(
+                self._reporting_status,
+                "Thank you - your message has been sent.",
+            )
+
+    def _forget_reports(self) -> None:
+        client = self._client()
+        if client is None or self._telemetry is None:
+            return
+        if not confirm(
+            self.theme,
+            title="Erase the reports from this copy?",
+            question=(
+                "The server will delete every usage report and every message "
+                "this installation has sent, and this copy will get a new id so "
+                "nothing sent afterwards can be joined to it. Your records on "
+                "this computer are not touched."
+            ),
+            confirm_text="Erase them",
+            parent=self,
+        ):
+            return
+        _say(self._reporting_status, "Asking the server to erase them…")
+        telemetry = self._telemetry
+
+        def work() -> dict:
+            answer = telemetry.forget_everything_sent(client)
+            telemetry.reset_install_id()
+            return answer
+
+        self._worker.run(
+            work,
+            on_done=lambda answer: (
+                _say(
+                    self._reporting_status,
+                    f"Erased {answer.get('removed', 0)} report(s). "
+                    "This copy now has a new id.",
+                ),
+                self._refresh_reporting(),
+            ),
+            on_failed=lambda error: _say(
+                self._reporting_status,
+                f"{getattr(error, 'message', str(error))} Nothing was erased.",
+            ),
+        )
+
+    # ------------------------------------------------------------------ data
 
     def _build_data_card(self) -> Card:
         card = Card(

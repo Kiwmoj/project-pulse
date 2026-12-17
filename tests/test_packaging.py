@@ -85,21 +85,35 @@ def test_the_scaled_tiles_are_all_rendered() -> None:
             assert (assets / f"{name}{suffix}.png").is_file(), f"{name}{suffix}"
 
 
-def test_pulse_asks_for_one_capability_and_no_more(
+def test_pulse_asks_for_the_two_capabilities_it_uses_and_no_more(
     manifest: ElementTree.Element,
 ) -> None:
-    """The only capability is the one every packaged desktop app declares.
+    """runFullTrust, and outgoing network for the optional account.
 
-    Internet, location, the microphone, the documents library: a packaged
+    Location, the microphone, the camera, the documents library: a packaged
     application that asks for any of them has to justify it at review, and
-    Pulse needs none of them.
+    PULSE needs none of them. internetClient was added when accounts were,
+    and is the honest declaration of what the application can now do - a
+    runFullTrust application can open a socket regardless, so what matters is
+    that the manifest says so where a reviewer will read it.
     """
     capabilities = manifest.find("m:Capabilities", NAMESPACES)
     assert capabilities is not None
-    declared = [
+    declared = {
         child.get("Name") for child in capabilities if child.get("Name") is not None
-    ]
-    assert declared == ["runFullTrust"]
+    }
+    assert declared == {"runFullTrust", "internetClient"}
+
+
+def test_nothing_can_connect_to_pulse(manifest: ElementTree.Element) -> None:
+    """internetClientServer would let something dial in. PULSE never listens."""
+    capabilities = manifest.find("m:Capabilities", NAMESPACES)
+    assert capabilities is not None
+    declared = {
+        child.get("Name") for child in capabilities if child.get("Name") is not None
+    }
+    assert "internetClientServer" not in declared
+    assert "privateNetworkClientServer" not in declared
 
 
 def test_the_manifest_points_at_the_executable_the_build_produces(

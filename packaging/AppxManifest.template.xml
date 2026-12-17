@@ -7,10 +7,24 @@
   once the name has been reserved there - they are what tie this package to
   that listing - and the fourth is the version in pulse/config/constants.py.
 
-  Pulse asks for one capability, runFullTrust, which is what every packaged
-  desktop application declares. It wants no internet, no location, no
-  microphone, no documents library: it reads and writes one database inside
-  its own folder, and that needs no capability at all.
+  Pulse declares two capabilities and nothing else.
+
+    runFullTrust   what every packaged desktop application declares.
+
+    internetClient outgoing connections, for the optional account. A
+                   runFullTrust application can open a socket whether or not
+                   this is declared, so declaring it buys no permission; it is
+                   here because a reviewer reading this manifest should see
+                   what the application actually does, and because the Store
+                   listing's privacy answers have to match it.
+
+  Still no location, no microphone, no camera, no documents library, and no
+  internetClientServer: nothing can connect *to* PULSE.
+
+  What the account does and does not do is in docs/privacy.md, and the short
+  version belongs in the Store listing: PULSE opens no connection at all until
+  a student signs in or agrees to usage reports, there is no default server,
+  and the address is typed in by the student.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -69,5 +83,7 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <!-- Outgoing only, for the optional account server. -->
+    <Capability Name="internetClient" />
   </Capabilities>
 </Package>

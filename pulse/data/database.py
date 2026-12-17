@@ -13,11 +13,19 @@ Design notes
   repository calls without caring whether a transaction is already open.
 * Every ``sqlite3.Error`` is wrapped in :class:`~pulse.core.errors.DatabaseError`
   so the UI layer never sees a storage-specific exception type.
+* The connection is shared with the one background thread the interface uses
+  for the account server, and every statement and transaction is serialised by
+  a re-entrant lock. SQLite itself is built for this; Python's
+  ``check_same_thread`` guard is what had to be lifted, and the lock is what
+  replaces it. Transactions hold the lock for their whole span, so two threads
+  can never interleave inside one. No network call is ever made inside a
+  transaction, which is what keeps that from blocking the interface.
 """
 
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
@@ -58,6 +66,9 @@ class Database:
         self._connection: sqlite3.Connection | None = None
         self._savepoint_depth = 0
         self._revision = 0
+        # Re-entrant: a transaction holds it while repository calls nested
+        # inside take it again.
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ setup
 
@@ -94,6 +105,10 @@ class Database:
                 timeout=self._timeout,
                 isolation_level=None,
                 detect_types=0,
+                # Safe because every use goes through self._lock. Without this
+                # the interface's background thread cannot read or write at
+                # all, and a sign-in fails with "a database operation failed".
+                check_same_thread=False,
             )
         except sqlite3.Error as exc:
             raise DatabaseError(
@@ -154,6 +169,9 @@ class Database:
         Nested use is safe: inner blocks become savepoints.
         """
         connection = self.connection
+        # Held for the whole transaction, so the other thread cannot slip a
+        # statement between this BEGIN and its COMMIT.
+        self._lock.acquire()
         depth = self._savepoint_depth
         name = f"pulse_sp_{depth}"
         try:
@@ -162,6 +180,7 @@ class Database:
             else:
                 connection.execute(f"SAVEPOINT {name}")
         except sqlite3.Error as exc:
+            self._lock.release()
             raise DatabaseError("Could not start a database transaction.", detail=str(exc)) from exc
 
         self._savepoint_depth = depth + 1
@@ -177,6 +196,8 @@ class Database:
                     connection.execute(f"RELEASE {name}")
             except sqlite3.Error as exc:  # pragma: no cover - rollback of a dead conn
                 logger.error("Rollback failed: %s", exc)
+            finally:
+                self._lock.release()
             raise
         else:
             self._savepoint_depth = depth
@@ -189,6 +210,8 @@ class Database:
                 raise DatabaseError(
                     "Pulse could not save your changes.", detail=str(exc)
                 ) from exc
+            finally:
+                self._lock.release()
 
     # --------------------------------------------------------------- queries
 
@@ -211,8 +234,9 @@ class Database:
     def execute(self, sql: str, params: Params = ()) -> sqlite3.Cursor:
         """Execute a statement, wrapping storage errors."""
         try:
-            self._note_write(sql)
-            return self.connection.execute(sql, params)
+            with self._lock:
+                self._note_write(sql)
+                return self.connection.execute(sql, params)
         except sqlite3.Error as exc:
             raise DatabaseError(
                 "A database operation failed.",
@@ -221,8 +245,9 @@ class Database:
 
     def executemany(self, sql: str, seq_params: Sequence[Params]) -> sqlite3.Cursor:
         try:
-            self._note_write(sql)
-            return self.connection.executemany(sql, seq_params)
+            with self._lock:
+                self._note_write(sql)
+                return self.connection.executemany(sql, seq_params)
         except sqlite3.Error as exc:
             raise DatabaseError(
                 "A bulk database operation failed.",
@@ -231,8 +256,9 @@ class Database:
 
     def executescript(self, script: str) -> None:
         try:
-            self._revision += 1
-            self.connection.executescript(script)
+            with self._lock:
+                self._revision += 1
+                self.connection.executescript(script)
         except sqlite3.Error as exc:
             raise DatabaseError("A database script failed.", detail=str(exc)) from exc
 
