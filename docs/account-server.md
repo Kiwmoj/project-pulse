@@ -77,6 +77,11 @@ Point PULSE at it in **Settings → Your account → Create an account**, using
 
 ## Running it for real
 
+For the practical side - which hosts actually keep a disk, the Dockerfile, the
+Fly.io and Compose configurations, and the checks to run before you tell
+anybody the server exists - see **[docs/deploying.md](deploying.md)**. The
+rest of this section is what those configurations are setting, and why.
+
 ### 1. A signing key
 
 ```powershell

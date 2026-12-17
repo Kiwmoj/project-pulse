@@ -1,0 +1,56 @@
+# Render.
+#
+# Read this before using it. **Render's free tier cannot host this server.**
+# A free web service has no persistent disk: its filesystem is replaced on
+# every deploy, every restart, and every wake from the spin-down that happens
+# after about fifteen minutes of no traffic. The SQLite database lives on that
+# filesystem. Deploying this on the free tier means every account, every
+# synced record and every guardian's consent disappears, silently, and nobody
+# finds out until a student cannot sign in.
+#
+# The server refuses to start without PULSE_SERVER_DATA pointing somewhere
+# durable, so it will not do this to you quietly - but it is worth knowing why
+# before you spend an evening on it.
+#
+# The configuration below therefore uses a paid instance with a disk. If you
+# want to try the server on the free tier and are genuinely happy to lose
+# everything in it, add PULSE_ALLOW_EPHEMERAL=1 and treat it as a demo.
+
+services:
+  - type: web
+    name: pulse-accounts
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    # Free will not work; see above.
+    plan: starter
+    healthCheckPath: /api/v1/health
+    disk:
+      name: pulse-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PULSE_SERVER_DATA
+        value: /data
+      - key: PULSE_HOST
+        value: 0.0.0.0
+      - key: PULSE_BEHIND_PROXY
+        value: "1"
+      # Render injects PORT; the server reads it.
+      #
+      # Everything below is set in the dashboard, not here. sync: false means
+      # Render asks you for the value rather than storing it in this file.
+      - key: PULSE_SECRET_KEY
+        sync: false
+      - key: PULSE_BASE_URL
+        sync: false
+      - key: PULSE_ADMIN_TOKEN
+        sync: false
+      - key: PULSE_SMTP_HOST
+        sync: false
+      - key: PULSE_SMTP_USER
+        sync: false
+      - key: PULSE_SMTP_PASSWORD
+        sync: false
+      - key: PULSE_SMTP_SENDER
+        sync: false

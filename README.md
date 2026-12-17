@@ -847,6 +847,10 @@ side is a commitment rather than a setup step.
   children.
 * **[docs/privacy.md](docs/privacy.md)** - what Pulse holds and where, with the
   file and function names so each claim can be checked against the code.
+* **[docs/deploying.md](docs/deploying.md)** - putting the server somewhere, and
+  the thing that decides everything: most free hosting tiers no longer give you
+  a disk that survives a redeploy, and a SQLite database on one of those is not
+  storage.
 
 To try it on your own machine:
 
@@ -897,6 +901,12 @@ Stated plainly, because a build that hides these is not finished:
   rule book overflow. On a display smaller than that the window is fitted to
   the screen anyway - a window that cannot be closed is the worse fault -
   and those three pages will cut off at the right.
+* **Nothing has been deployed.** The Dockerfile, the Fly.io, Render and
+  Docker Compose configurations are written and parse, the server runs with
+  container-style environment variables, and the deployment checker has been
+  run against both a development and a production-mode server. But no image
+  has been built - there is no Docker on the machine this was written on - and
+  nothing has run on a real host.
 * **Accounts and syncing have never run against a server on the open
   internet.** The server is tested end to end - 180 tests, plus the whole flow
   driven over real HTTP against `python -m pulse_server` on a laptop - but

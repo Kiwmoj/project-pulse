@@ -1,0 +1,14 @@
+# Nothing here belongs in an image, and two of them would be a breach.
+.env
+*.env
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+tests/
+.venv/
+venv/

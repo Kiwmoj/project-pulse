@@ -1,0 +1,200 @@
+# Putting the PULSE server somewhere
+
+Read [docs/account-server.md](account-server.md) first. It covers what you
+take on by running one, which matters more than any of this.
+
+---
+
+## The thing that decides everything: a disk that survives
+
+PULSE stores accounts in a SQLite file. That file has to live somewhere that
+is still there after a redeploy, a restart, or the host putting your service
+to sleep and waking it again.
+
+**Most free hosting tiers no longer give you one.** A free container's
+filesystem is replaced on each of those events. A SQLite database written
+there is not storage — it is a cache that happens to hold people's accounts,
+and when it vanishes nothing announces it. You find out when a student cannot
+sign in and their guardian's approval has to be done again.
+
+The server refuses to start in production unless `PULSE_SERVER_DATA` points
+somewhere, and refuses outright if it points inside a directory that container
+hosts replace. That is not caution for its own sake; it is the only moment
+where this failure is visible.
+
+---
+
+## Three ways, honestly compared
+
+| | Costs | Disk survives | Public HTTPS | Good for |
+|---|---|---|---|---|
+| **A computer you own + a tunnel** | Free | Yes — it's your disk | Yes, via Cloudflare Tunnel | A school, a club, yourself |
+| **Fly.io** | Paid, roughly $5/mo | Yes — a real volume | Yes, built in | Proper hosting without running a machine |
+| **Render / Railway free** | Free | **No** | Yes | Trying it out, nothing more |
+
+### A. A computer you own (the free one)
+
+Any machine that stays on: an old laptop, a spare desktop, a Raspberry Pi. The
+database is on a disk you can see, back up and carry away, which is also the
+best answer to "where is my child's data".
+
+```powershell
+cd deploy
+```
+
+```powershell
+cp ../server/.env.example .env
+```
+
+Fill in `.env`, then:
+
+```powershell
+docker compose up -d
+```
+
+That gives you a server on your own network. For a student to reach it from
+school you need a public HTTPS address, and the free way to get one without
+opening a port on your router is a **Cloudflare Tunnel**:
+
+1. Add a domain to Cloudflare (the free plan is enough), or use one you have.
+2. **Zero Trust → Networks → Tunnels → Create a tunnel**, pick *Cloudflared*.
+3. Give it a public hostname — `pulse.yourdomain.example` — pointing at
+   `http://pulse:8000`.
+4. Copy the tunnel token into `.env` as `TUNNEL_TOKEN`.
+5. Set `PULSE_BASE_URL=https://pulse.yourdomain.example`.
+6. `docker compose up -d` again.
+
+The `cloudflared` service in `deploy/docker-compose.yml` does the rest. No
+port forwarding, no static IP, and the certificate is handled for you. Check
+Cloudflare's own limits page before you rely on it for a whole school; the
+free plan is generous but the published numbers move.
+
+The trade: your machine has to stay on and connected. If it is off, syncing
+fails — which is survivable, because PULSE keeps working on every student's
+own computer and sends what it has when the server comes back.
+
+### B. Fly.io (the one that is not free but is proper hosting)
+
+Volumes on Fly are real block storage attached to the machine, which is what
+SQLite wants. Expect around $5/month for a small machine and a 1 GB volume.
+**Check the current pricing page** — Fly's free allowance has changed more
+than once and most articles about it are out of date.
+
+```powershell
+cd deploy
+```
+
+```powershell
+fly launch --no-deploy --copy-config --name your-pulse-server
+```
+
+```powershell
+fly volumes create pulse_data --size 1 --region lhr
+```
+
+```powershell
+fly secrets set PULSE_SECRET_KEY="$(python -m pulse_server --secret)" PULSE_BASE_URL="https://your-pulse-server.fly.dev"
+```
+
+```powershell
+fly deploy
+```
+
+`deploy/fly.toml` already mounts the volume at `/data`, forces HTTPS, sets the
+health check, and keeps one machine running. It deliberately does **not**
+scale to zero: a student syncing would wait for a cold start, and a machine
+that stops holds the only copy of the write-ahead log.
+
+### C. Render or Railway
+
+`deploy/render.yaml` is there and works, but it specifies a **paid** instance
+with a disk, because the free tier has no persistent disk at all. If you
+deploy this to Render's free tier it will refuse to start — which is the
+server doing its job. If you genuinely want a throwaway demo, add
+`PULSE_ALLOW_EPHEMERAL=1` and accept that everything in it goes away.
+
+---
+
+## Email
+
+Without it, every account stops at the confirmation step and no guardian can
+approve anything. The server refuses to start in production without it, for
+that reason.
+
+Any SMTP provider works. Free tiers that are comfortably large enough for a
+school exist — Resend, Brevo, Mailgun and others all have one; compare their
+current limits rather than trusting a number written here. You need:
+
+```
+PULSE_SMTP_HOST=
+PULSE_SMTP_PORT=587
+PULSE_SMTP_USER=
+PULSE_SMTP_PASSWORD=
+PULSE_SMTP_SENDER=pulse@yourdomain.example
+```
+
+Most providers want the sending domain verified before they will deliver
+anything. Do that first; it is the step that takes a day when DNS is slow.
+
+---
+
+## Before you tell anybody it exists
+
+```powershell
+python -m pulse_server --check
+```
+
+Validates the configuration and that the database directory is writable,
+without creating anything or starting the server. Run it in your deploy script.
+
+Then, against the deployed address:
+
+```powershell
+python tools/check_deployment.py https://pulse.yourdomain.example --admin-token YOUR_TOKEN
+```
+
+That asks the questions a student's computer will ask, plus the ones that are
+quiet when you get them wrong:
+
+- Is it actually HTTPS?
+- Is it still in development mode, with `/docs` and — much worse —
+  `/dev/links` open? That second one lists the confirmation and consent links
+  the server issues, so anybody who finds it can take over any account.
+- Is email configured, or will every account strand?
+- Does the guardian-consent link open a page rather than acting on a `GET`?
+- Is the digest readable without a token?
+
+It exits non-zero if anything is wrong, so it can gate a deploy.
+
+---
+
+## Backing it up
+
+Nothing does this for you. The database is one file:
+
+```powershell
+docker compose exec pulse sqlite3 /data/pulse-server.db ".backup '/data/backup.db'"
+```
+
+Copy it somewhere else, on a schedule you actually keep. The desktop
+application is the original and students can push again, so losing the server
+is survivable — but a guardian's consent is not something you want to ask for
+twice.
+
+---
+
+## What is not done
+
+- **None of this has been deployed.** The Dockerfile, `fly.toml`,
+  `render.yaml` and compose file are written and they parse, the server runs
+  correctly with container-style environment variables, and the checker has
+  been run against both a development and a production-mode server. But no
+  image has been built — there is no Docker on the machine this was written on
+  — and nothing has run on a real host. Expect to fix something on the first
+  try.
+- **No CI, no automated deploy.** Push, then deploy by hand.
+- **One machine only.** The rate limiter keeps its counts in memory and the
+  database is a single SQLite file. A second instance would have its own of
+  both. Scaling means replacing the storage layer first, and the storage layer
+  is deliberately small and honest about being SQLite rather than hiding it
+  behind an ORM.

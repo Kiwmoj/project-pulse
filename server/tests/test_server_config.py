@@ -11,7 +11,14 @@ from pulse_server.config import (
     load_settings,
 )
 
-GOOD = {"PULSE_SECRET_KEY": generate_secret(), "PULSE_BASE_URL": "https://pulse.test"}
+# A production environment that is actually complete. PULSE_SERVER_DATA is
+# part of that: without somewhere durable to write, the server refuses to
+# start rather than putting accounts on a disk the host replaces on deploy.
+GOOD = {
+    "PULSE_SECRET_KEY": generate_secret(),
+    "PULSE_BASE_URL": "https://pulse.test",
+    "PULSE_SERVER_DATA": "/data",
+}
 
 
 def test_development_needs_nothing():
@@ -28,19 +35,31 @@ def test_production_is_usable_when_told_the_truth():
 
 def test_a_missing_signing_key_stops_the_server():
     with pytest.raises(ConfigError, match="PULSE_SECRET_KEY"):
-        load_settings(environ={"PULSE_BASE_URL": "https://pulse.test"})
+        load_settings(
+            environ={"PULSE_BASE_URL": "https://pulse.test", "PULSE_SERVER_DATA": "/data"}
+        )
 
 
 def test_the_development_key_is_refused_in_production():
     with pytest.raises(ConfigError, match="placeholder"):
         load_settings(
-            environ={"PULSE_SECRET_KEY": DEV_SECRET, "PULSE_BASE_URL": "https://pulse.test"}
+            environ={
+                "PULSE_SECRET_KEY": DEV_SECRET,
+                "PULSE_BASE_URL": "https://pulse.test",
+                "PULSE_SERVER_DATA": "/data",
+            }
         )
 
 
 def test_a_short_signing_key_is_refused():
     with pytest.raises(ConfigError, match="characters"):
-        load_settings(environ={"PULSE_SECRET_KEY": "tooshort", "PULSE_BASE_URL": "https://p.test"})
+        load_settings(
+            environ={
+                "PULSE_SECRET_KEY": "tooshort",
+                "PULSE_BASE_URL": "https://p.test",
+                "PULSE_SERVER_DATA": "/data",
+            }
+        )
 
 
 def test_plain_http_is_refused_in_production():

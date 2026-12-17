@@ -16,11 +16,36 @@ import sys
 from pulse_server.config import ConfigError, generate_secret, load_settings
 
 
+def _storage_problem(settings) -> str | None:
+    """Whether the database directory exists and can be written to.
+
+    Checked without creating the database, because the useful moment to ask is
+    in a deploy script, before anything has started serving.
+    """
+    folder = settings.database_path.parent
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        return f"{folder}: {error}"
+    probe = folder / ".pulse-write-test"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as error:
+        return f"{folder} is not writable: {error}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pulse_server", description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--behind-proxy", action="store_true",
+    # Defaults come from the environment, because that is how every host
+    # tells a process where to listen: PORT is injected, and binding loopback
+    # inside a container makes the service unreachable with no error anywhere.
+    parser.add_argument("--host", default=None,
+                        help="Default: PULSE_HOST, else 127.0.0.1.")
+    parser.add_argument("--port", type=int, default=None,
+                        help="Default: PORT, else PULSE_PORT, else 8000.")
+    parser.add_argument("--behind-proxy", action="store_true", default=None,
                         help="Trust X-Forwarded-For (only when a proxy sets it).")
     parser.add_argument("--check", action="store_true",
                         help="Validate the configuration and exit.")
@@ -58,25 +83,45 @@ def main(argv: list[str] | None = None) -> int:
 
     from pulse_server.app import create_app
 
-    app = create_app(settings)
-    app.state.behind_proxy = args.behind_proxy
+    host = args.host if args.host is not None else settings.host
+    port = args.port if args.port is not None else settings.port
+    behind_proxy = (
+        args.behind_proxy if args.behind_proxy is not None else settings.behind_proxy
+    )
 
-    print(f"PULSE account server")
+    print("PULSE account server")
+    print(f"  listening  : {host}:{port}")
     print(f"  database   : {settings.database_path}")
     print(f"  base url   : {settings.base_url}")
     print(f"  dev mode   : {settings.dev_mode}")
     print(f"  email      : {'SMTP' if settings.can_send_email else 'written to the log'}")
     print(f"  ages       : {settings.min_age}+ to register, "
           f"guardian approval under {settings.consent_age}")
+    if settings.allow_ephemeral_storage and not settings.dev_mode:
+        print()
+        print("  WARNING: PULSE_ALLOW_EPHEMERAL is set. If this host replaces")
+        print("  its filesystem on redeploy, every account here goes with it.")
+
     if args.check:
-        print("\nConfiguration is usable.")
+        # Deliberately does not build the application: a configuration check
+        # that creates the database cannot be run before the volume is
+        # mounted, which is exactly when a deploy script wants to run it.
+        problem = _storage_problem(settings)
+        if problem:
+            print(f"\nThe database directory is not usable:\n\n{problem}\n",
+                  file=sys.stderr)
+            return 2
+        print("\nConfiguration is usable, and the database directory is writable.")
         return 0
+
+    app = create_app(settings)
+    app.state.behind_proxy = behind_proxy
 
     import uvicorn
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info",
-                proxy_headers=args.behind_proxy,
-                forwarded_allow_ips="*" if args.behind_proxy else None)
+    uvicorn.run(app, host=host, port=port, log_level="info",
+                proxy_headers=behind_proxy,
+                forwarded_allow_ips="*" if behind_proxy else None)
     return 0
 
 

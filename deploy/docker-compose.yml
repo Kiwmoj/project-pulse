@@ -1,0 +1,64 @@
+# Running the PULSE server on a computer you own.
+#
+# This is the genuinely free option, and for a school it is often the right
+# one: an old laptop, a spare desktop or a Raspberry Pi that stays on. The
+# database is on a disk you can see, back up, and carry away.
+#
+#   cd deploy
+#   cp ../server/.env.example .env     # then fill it in
+#   docker compose up -d
+#
+# What this gives you on its own is a server on your own network. To let a
+# student sign in from school you need a public HTTPS address, and the tunnel
+# service below is the free way to get one without opening a port on your
+# router. See docs/deploying.md.
+
+services:
+  pulse:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PULSE_SERVER_DATA: /data
+      PULSE_HOST: 0.0.0.0
+      PULSE_PORT: "8000"
+      # Only true once something is actually in front of it. The tunnel below
+      # counts; a direct connection does not, and believing the header when
+      # nothing sets it lets any caller claim any address to the rate limiter.
+      PULSE_BEHIND_PROXY: "1"
+    volumes:
+      # A named volume, so `docker compose down` does not take the accounts
+      # with it. To put the database somewhere you can see, change this to a
+      # path: - /home/you/pulse-data:/data
+      - pulse-data:/data
+    ports:
+      # Bound to loopback, not 0.0.0.0, so the only way in from outside this
+      # machine is the tunnel. Change to "8000:8000" only if you know what is
+      # on your network.
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # The public address, free, with HTTPS, and without opening a port on your
+  # router. Create the tunnel in the Cloudflare dashboard, point it at
+  # http://pulse:8000, and put its token in .env as TUNNEL_TOKEN.
+  #
+  # Comment this out if you only want the server on your own network.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env, or comment out this service}
+    depends_on:
+      pulse:
+        condition: service_healthy
+
+volumes:
+  pulse-data:

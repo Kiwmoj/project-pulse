@@ -27,6 +27,11 @@ DEFAULT_CONSENT_AGE = 16
 
 DEV_SECRET = "development-only-not-a-real-secret"
 
+#: Places a container's filesystem is wiped from on every redeploy, restart or
+#: scale-to-zero. A SQLite database here is not storage, it is a cache that
+#: happens to hold people's accounts.
+EPHEMERAL_HINTS = ("/tmp", "/var/tmp", "/app", "/srv", "/opt/render/project", "/workspace")
+
 
 class ConfigError(RuntimeError):
     """The environment does not describe a server that can safely run."""
@@ -69,6 +74,10 @@ class Settings:
     smtp_password: str | None = field(repr=False, default=None)
     smtp_sender: str | None = None
     smtp_use_tls: bool = True
+    host: str = "127.0.0.1"
+    port: int = 8000
+    behind_proxy: bool = False
+    allow_ephemeral_storage: bool = False
 
     @property
     def can_send_email(self) -> bool:
@@ -132,11 +141,44 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
                 f"({min_age}), which would leave nobody needing consent."
             )
 
-        default_db = Path(env.get("PULSE_SERVER_DATA", ".")) / "pulse-server.db"
+        allow_ephemeral = _flag("PULSE_ALLOW_EPHEMERAL")
+        data_root = env.get("PULSE_SERVER_DATA", "").strip()
+
+        if not dev_mode and not data_root and not allow_ephemeral:
+            raise ConfigError(
+                "PULSE_SERVER_DATA is not set, so the database would be "
+                "written beside the code. On every host that deploys from a "
+                "container that directory is replaced on each deploy, and "
+                "every account on this server would disappear with it - "
+                "silently, and only noticed when students cannot sign in.\n\n"
+                "Point it at a mounted volume that survives a redeploy:\n"
+                "    PULSE_SERVER_DATA=/data\n\n"
+                "If you genuinely mean this to be throwaway - a demo you are "
+                "happy to lose - set PULSE_ALLOW_EPHEMERAL=1 as well."
+            )
+
+        default_db = Path(data_root or ".") / "pulse-server.db"
+
+        database_path = Path(env.get("PULSE_DATABASE", str(default_db)))
+        if not dev_mode and not allow_ephemeral:
+            written_to = database_path.as_posix()
+            if any(
+                written_to == hint or written_to.startswith(hint + "/")
+                for hint in EPHEMERAL_HINTS
+            ):
+                raise ConfigError(
+                    f"The database would be written to {written_to}, which is "
+                    "inside a directory that container hosts replace on every "
+                    "deploy. Every account on this server would disappear "
+                    "with it.\n\n"
+                    "Mount a volume and point PULSE_SERVER_DATA at it, or set "
+                    "PULSE_ALLOW_EPHEMERAL=1 if losing the data is genuinely "
+                    "fine."
+                )
 
         return Settings(
             secret_key=secret,
-            database_path=Path(env.get("PULSE_DATABASE", str(default_db))),
+            database_path=database_path,
             base_url=base_url,
             dev_mode=dev_mode,
             access_token_minutes=_integer("PULSE_ACCESS_MINUTES", 15),
@@ -151,6 +193,12 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
             smtp_password=env.get("PULSE_SMTP_PASSWORD") or None,
             smtp_sender=env.get("PULSE_SMTP_SENDER") or None,
             smtp_use_tls=_flag("PULSE_SMTP_TLS", True),
+            # Hosts hand the port to the process; almost all of them use PORT,
+            # and almost all require binding 0.0.0.0 rather than loopback.
+            host=env.get("PULSE_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            port=_integer("PORT", _integer("PULSE_PORT", 8000)),
+            behind_proxy=_flag("PULSE_BEHIND_PROXY"),
+            allow_ephemeral_storage=allow_ephemeral,
         )
     finally:
         if environ is not None:
