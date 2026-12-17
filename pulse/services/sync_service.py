@@ -421,8 +421,10 @@ class SyncService:
                     )
                     continue
 
-                self._write(spec, record_uuid, translated, record.get("updated_at") or "")
-                applied += 1
+                if self._write(
+                    spec, record_uuid, translated, record.get("updated_at") or ""
+                ):
+                    applied += 1
                 highest = max(highest, revision)
 
         return ApplyResult(
@@ -454,11 +456,15 @@ class SyncService:
 
     def _write(
         self, spec: SyncTable, record_uuid: str, values: dict[str, Any], changed_at: str
-    ) -> None:
-        existing = self._local_id(spec.kind, record_uuid)
+    ) -> bool:
+        """Apply one record. Returns whether anything actually changed."""
+        existing = self._db.query_one(
+            f"SELECT * FROM {spec.table} WHERE sync_uuid = ?", (record_uuid,)
+        )
         stamped = dict(values)
         stamped["sync_updated_at"] = changed_at or None
 
+        changed = True
         if existing is None:
             stamped["sync_uuid"] = record_uuid
             columns = list(stamped)
@@ -467,16 +473,33 @@ class SyncService:
                 f"INSERT INTO {spec.table} ({', '.join(columns)}) VALUES ({placeholders})",
                 tuple(stamped[c] for c in columns),
             )
-        else:
+        elif any(existing[column] != stamped[column] for column in stamped):
             assignments = ", ".join(f"{c} = ?" for c in stamped)
             self._db.execute(
                 f"UPDATE {spec.table} SET {assignments} WHERE id = ?",
-                (*[stamped[c] for c in stamped], existing),
+                (*[stamped[c] for c in stamped], existing["id"]),
             )
+        else:
+            # The row already says exactly this. Writing it anyway would be an
+            # UPDATE that changes nothing, and because it would leave
+            # sync_updated_at untouched the update trigger's guard would read
+            # it as an ordinary edit and queue the row to be sent back.
+            #
+            # It is also not something to report. A computer pulls back the
+            # records it just pushed - the server cannot know which device
+            # wrote them - and telling the student "received 12" when nothing
+            # arrived is a count of the protocol talking to itself.
+            changed = False
 
-        # Nothing is queued here on purpose. The triggers stand aside when a
-        # row arrives carrying its own uuid and change time, which is exactly
-        # what a record from the server carries, so it is never sent back.
+        # Belt and braces. The triggers are written to stand aside for a
+        # record arriving from the server, but the cost of being wrong is an
+        # endless echo between two computers, so what has just been applied is
+        # taken out of the outbox regardless.
+        self._db.execute(
+            "DELETE FROM sync_outbox WHERE kind = ? AND uuid = ?",
+            (spec.kind, record_uuid),
+        )
+        return changed
 
     # ----------------------------------------------------------- reporting
 

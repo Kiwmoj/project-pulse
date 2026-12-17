@@ -285,3 +285,127 @@ class TestSyncing:
             password="a pass phrase",
         )
         assert accounts.summary()["waiting_to_send"] == 1
+
+
+class TestTwoComputers:
+    """The bugs that only appear once a second computer has records of its own.
+
+    Both of these were found by driving the real server, not by unit tests, and
+    both are silent: the sync reports success and the student's second computer
+    stays wrong.
+    """
+
+    def two_of_them(self, context: DataContext, tmp_path):
+        """One account, one server, two databases."""
+        remote = FakeRemote()
+
+        def build(path):
+            data = DataContext.open(path)
+            accounts = AccountService(
+                SyncService(data),
+                client_factory=lambda url: remote,
+                device_label="Test computer",
+            )
+            accounts.sign_in(
+                server_url="http://pulse.test",
+                email="sam@school.test",
+                password="a pass phrase",
+            )
+            return data, accounts
+
+        home = build(tmp_path / "home.db")
+        school = build(tmp_path / "school.db")
+        return remote, home, school
+
+    def test_a_computer_with_records_of_its_own_still_receives(self, context, tmp_path):
+        """The pull cursor must not be taken from the push response.
+
+        A push answers with the account's revision *after* it, which counts
+        this computer's own writes. Using that as the pull cursor skips
+        straight past everything the other computer sent earlier: the second
+        computer reports a successful sync and stays empty.
+        """
+        remote, (home_data, home), (school_data, school) = self.two_of_them(
+            context, tmp_path
+        )
+        home_data.db.execute(
+            "INSERT INTO exercises (name, muscle_group) VALUES ('From home','push')"
+        )
+        home.sync_now()
+
+        # The school computer has five records of its own, so its push moves
+        # the server's revision well past home's.
+        for index in range(5):
+            school_data.db.execute(
+                "INSERT INTO workouts (name, focus) VALUES (?, 'strength')",
+                (f"School plan {index}",),
+            )
+        report = school.sync_now()
+
+        assert report.sent == 5
+        landed = school_data.db.query_one(
+            "SELECT name FROM exercises WHERE name = 'From home'"
+        )
+        assert landed is not None, (
+            "the school computer pushed its own records and never received "
+            "home's: the pull cursor jumped past them"
+        )
+
+    def test_pulling_back_your_own_records_queues_nothing(self, context, tmp_path):
+        """Applying an identical record must not look like a local edit."""
+        remote, (home_data, home), _ = self.two_of_them(context, tmp_path)
+        home_data.db.execute(
+            "INSERT INTO exercises (name, muscle_group) VALUES ('Mine','push')"
+        )
+        home.sync_now()
+        assert home.summary()["waiting_to_send"] == 0
+
+        again = home.sync_now()
+        assert again.sent == 0
+        assert home.summary()["waiting_to_send"] == 0
+
+    def test_a_record_that_changed_nothing_is_not_reported_as_received(
+        self, context, tmp_path
+    ):
+        """"Received 12" when nothing arrived is the protocol talking to itself."""
+        remote, (home_data, home), _ = self.two_of_them(context, tmp_path)
+        home_data.db.execute(
+            "INSERT INTO exercises (name, muscle_group) VALUES ('Mine','push')"
+        )
+        report = home.sync_now()
+        assert report.sent == 1
+        assert report.received == 0
+        assert report.describe() == "Synced: sent 1."
+
+    def test_an_edit_on_one_computer_reaches_the_other(self, context, tmp_path):
+        remote, (home_data, home), (school_data, school) = self.two_of_them(
+            context, tmp_path
+        )
+        home_data.db.execute(
+            "INSERT INTO exercises (name, muscle_group) VALUES ('Squat','legs')"
+        )
+        home.sync_now()
+        school.sync_now()
+
+        school_data.db.execute("UPDATE exercises SET notes = 'Go deeper' WHERE name = 'Squat'")
+        school.sync_now()
+        home.sync_now()
+
+        assert home_data.db.query_one("SELECT notes FROM exercises")["notes"] == "Go deeper"
+
+    def test_a_delete_on_one_computer_reaches_the_other(self, context, tmp_path):
+        remote, (home_data, home), (school_data, school) = self.two_of_them(
+            context, tmp_path
+        )
+        home_data.db.execute(
+            "INSERT INTO exercises (name, muscle_group) VALUES ('Squat','legs')"
+        )
+        home.sync_now()
+        school.sync_now()
+        assert school_data.db.query_one("SELECT COUNT(*) AS n FROM exercises")["n"] == 1
+
+        home_data.db.execute("DELETE FROM exercises")
+        home.sync_now()
+        report = school.sync_now()
+        assert report.removed == 1
+        assert school_data.db.query_one("SELECT COUNT(*) AS n FROM exercises")["n"] == 0

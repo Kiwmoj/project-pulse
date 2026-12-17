@@ -260,7 +260,15 @@ class AccountService:
         client = self._client(account.server_url)
         sent = received = removed = rejected = 0
         skipped: list[tuple[str, str, str]] = []
-        revision = account.revision
+
+        # How far this computer has *pulled*. Deliberately separate from
+        # anything a push returns. A push answers with the account's revision
+        # after it, which counts this computer's own writes too - using it as
+        # the pull cursor skips straight past everything the other computer
+        # sent earlier, and the second computer stays empty while reporting a
+        # successful sync. The cursor only ever moves over records that have
+        # actually been applied here.
+        cursor = account.revision
 
         try:
             token = self.access_token()
@@ -285,7 +293,6 @@ class AccountService:
                 sent += sum(1 for r in accepted if not r.deleted)
                 removed += sum(1 for r in accepted if r.deleted)
                 rejected += int(answer.get("rejected_older") or 0)
-                revision = max(revision, int(answer.get("revision") or 0))
                 if len(accepted) < len(waiting):
                     # Something was refused and will be refused again; stop
                     # rather than spinning on the same batch.
@@ -293,22 +300,27 @@ class AccountService:
 
             # --- receive ------------------------------------------------
             for _ in range(ROUNDS):
-                answer = client.pull(token, since=revision)
+                answer = client.pull(token, since=cursor)
                 records = answer.get("records") or []
                 if not records:
-                    revision = max(revision, int(answer.get("revision") or revision))
                     break
                 result: ApplyResult = self._sync.apply(records)
                 received += result.applied
                 removed += result.deleted
                 skipped.extend(result.skipped)
-                if result.highest_revision <= revision and not result.skipped:
+
+                highest = max(
+                    (int(r.get("revision") or 0) for r in records), default=cursor
+                )
+                if highest <= cursor:
+                    # Nothing moved forward; another round would ask for the
+                    # same page again.
                     break
-                revision = max(revision, result.highest_revision)
+                cursor = highest
                 if not answer.get("more"):
                     break
 
-            self._sync.note_sync(revision)
+            self._sync.note_sync(cursor)
 
         except NotSignedIn as error:
             self._sync.note_error(error.message)
@@ -325,5 +337,5 @@ class AccountService:
             rejected=rejected,
             still_waiting=self._sync.pending_count(),
             skipped=skipped,
-            revision=revision,
+            revision=cursor,
         )
