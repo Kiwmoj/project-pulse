@@ -32,21 +32,32 @@ from pulse_server.storage import Store, dumps, loads
 # Only these kinds may be synced. A whitelist, so a client bug cannot turn the
 # server into storage for arbitrary blobs, and so adding a kind is a decision
 # somebody makes on purpose.
+# This list is the client's pulse.data.sync_schema.SYNCED_KINDS. The two are
+# checked against each other by the tests: a kind the client sends and the
+# server does not know is a sync that fails at the last step, after the student
+# has already been told it is working.
+#
+# "setting" is deliberately absent. Preferences hold the window position and
+# the chosen theme, which belong to the computer rather than the student, and
+# copying them moves one machine's window onto another machine's screen.
 SYNCABLE_KINDS: frozenset[str] = frozenset(
     {
+        "achievement",
         "activity",
-        "schedule_block",
-        "workout",
-        "workout_exercise",
+        "assessment",
+        "checkin",
         "exercise",
         "exercise_set",
         "focus_session",
-        "assessment",
-        "checkin",
         "journal_entry",
-        "quest",
+        "journal_tag",
         "profile",
-        "setting",
+        "quest",
+        "quest_progress",
+        "schedule_block",
+        "workout",
+        "workout_exercise",
+        "xp_event",
     }
 )
 

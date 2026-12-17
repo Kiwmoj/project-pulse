@@ -27,6 +27,13 @@ class SettingKeys:
     WINDOW_STATE: Final[str] = "window.state"
     #: Which version of the shipped library this database has been offered.
     LIBRARY: Final[str] = "library.version"
+    #: Which version of the usage-reporting notice the student has been shown.
+    #: Reporting stays off until this matches the current notice, so there is
+    #: no window where PULSE collects because a dialog has not appeared yet.
+    REPORTING_NOTICE: Final[str] = "reporting.notice_version"
+    REPORTING_ENABLED: Final[str] = "reporting.enabled"
+    #: A random id for this installation. Not a person, and replaceable.
+    REPORTING_INSTALL_ID: Final[str] = "reporting.install_id"
 
 
 DEFAULTS: Final[dict[str, Any]] = {
@@ -121,6 +128,29 @@ class SettingsService:
         self._repo.set(SettingKeys.WINDOW_STATE, state)
 
     # ------------------------------------------------------------------ bulk
+
+    # ------------------------------------------------------------- reporting
+
+    def reporting_notice_version(self) -> int:
+        return self._repo.get_int(SettingKeys.REPORTING_NOTICE, 0)
+
+    def set_reporting_notice_version(self, version: int) -> None:
+        self._repo.set(SettingKeys.REPORTING_NOTICE, int(version))
+
+    def reporting_enabled(self) -> bool:
+        """Off until the student has read the notice and said otherwise."""
+        return self._repo.get_bool(SettingKeys.REPORTING_ENABLED, False)
+
+    def set_reporting_enabled(self, enabled: bool) -> None:
+        self._repo.set(SettingKeys.REPORTING_ENABLED, bool(enabled))
+
+    def install_id(self) -> str:
+        return self._repo.get_str(SettingKeys.REPORTING_INSTALL_ID, "")
+
+    def set_install_id(self, install_id: str) -> None:
+        self._repo.set(SettingKeys.REPORTING_INSTALL_ID, install_id)
+
+    # ----------------------------------------------------------------- bulk
 
     def all_preferences(self) -> dict[str, Any]:
         """Effective values for every known preference, defaults included."""

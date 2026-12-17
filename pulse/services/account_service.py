@@ -1,0 +1,329 @@
+"""Signing in, staying signed in, and running a sync.
+
+This sits between the interface and two things that can both fail: a network
+and a database. Its job is to make sure a failure in either leaves the
+student's records untouched and leaves them with a sentence they can act on.
+
+Access tokens last about a quarter of an hour, so almost every call begins by
+noticing the token has expired and exchanging the refresh token for a new pair.
+That happens here rather than in the interface, which should not have to know
+what a token is.
+
+Everything blocks. The interface runs it on a worker thread.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from pulse.core.logging_setup import get_logger
+from pulse.services.remote import NotSignedIn, RemoteClient, RemoteError
+from pulse.services.sync_service import ApplyResult, SyncAccount, SyncService
+
+logger = get_logger(__name__)
+
+DEFAULT_SERVER = "http://127.0.0.1:8000"
+
+#: Refresh this long before the access token actually expires, so a slow
+#: request cannot finish after its own token has died.
+EXPIRY_MARGIN = timedelta(seconds=60)
+
+#: Most records to move in one sync, so a first sync of a long history makes
+#: visible progress instead of one request that might time out.
+ROUNDS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class SyncReport:
+    """What one sync did, in terms the interface can show."""
+
+    sent: int = 0
+    received: int = 0
+    removed: int = 0
+    rejected: int = 0
+    still_waiting: int = 0
+    skipped: list[tuple[str, str, str]] = None  # type: ignore[assignment]
+    revision: int = 0
+    message: str = ""
+
+    def __post_init__(self) -> None:
+        if self.skipped is None:
+            object.__setattr__(self, "skipped", [])
+
+    def describe(self) -> str:
+        if self.message:
+            return self.message
+        parts = []
+        if self.sent:
+            parts.append(f"sent {self.sent}")
+        if self.received:
+            parts.append(f"received {self.received}")
+        if self.removed:
+            parts.append(f"removed {self.removed}")
+        if self.rejected:
+            parts.append(f"{self.rejected} kept on the server's copy")
+        if self.still_waiting:
+            parts.append(f"{self.still_waiting} still to send")
+        if not parts:
+            return "Already up to date."
+        return "Synced: " + ", ".join(parts) + "."
+
+
+class AccountService:
+    """Account state on this computer, and the calls that change it."""
+
+    def __init__(
+        self,
+        sync: SyncService,
+        *,
+        client_factory: Callable[[str], RemoteClient] = RemoteClient,
+        device_label: str = "",
+    ) -> None:
+        self._sync = sync
+        self._client_factory = client_factory
+        self._device_label = device_label
+
+    # ------------------------------------------------------------- state
+
+    def account(self) -> SyncAccount | None:
+        return self._sync.account()
+
+    def server_url(self) -> str:
+        account = self._sync.account()
+        return account.server_url if account else DEFAULT_SERVER
+
+    def signed_in(self) -> bool:
+        account = self._sync.account()
+        return bool(account and account.signed_in)
+
+    def summary(self) -> dict[str, Any]:
+        return self._sync.summary()
+
+    def _client(self, server_url: str | None = None) -> RemoteClient:
+        return self._client_factory(server_url or self.server_url())
+
+    # ------------------------------------------------------------- tokens
+
+    @staticmethod
+    def _expiry(expires_in: Any) -> str | None:
+        try:
+            seconds = int(expires_in)
+        except (TypeError, ValueError):
+            return None
+        moment = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        return moment.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _token_expired(self, account: SyncAccount) -> bool:
+        if not account.access_token:
+            return True
+        if not account.access_expires_at:
+            return True
+        try:
+            expires = datetime.strptime(
+                account.access_expires_at, "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return True
+        return datetime.now(timezone.utc) + EXPIRY_MARGIN >= expires
+
+    def access_token(self) -> str:
+        """A token good for the next call, refreshing it if necessary."""
+        account = self._sync.account()
+        if account is None or not account.signed_in:
+            raise NotSignedIn("Sign in to sync your records.", code="not_signed_in")
+        if not self._token_expired(account):
+            return account.access_token or ""
+
+        logger.debug("Access token expired; exchanging the refresh token")
+        answer = self._client(account.server_url).refresh(account.refresh_token or "")
+        tokens = answer.get("tokens") or {}
+        self._sync.update_tokens(tokens, self._expiry(tokens.get("expires_in")))
+        return str(tokens.get("access_token") or "")
+
+    # --------------------------------------------------------- signing in
+
+    def check_server(self, server_url: str) -> dict[str, Any]:
+        """Ask a server what it is, before trusting it with a password."""
+        answer = self._client(server_url).health()
+        if "min_age" not in answer or answer.get("status") != "ok":
+            raise RemoteError(
+                "That address answered, but it does not look like a PULSE "
+                "server. Check it and try again.",
+                code="not_a_pulse_server",
+            )
+        return answer
+
+    def register(
+        self,
+        *,
+        server_url: str,
+        email: str,
+        password: str,
+        display_name: str,
+        birth_year: int,
+        guardian_email: str | None = None,
+    ) -> dict[str, Any]:
+        client = self._client(server_url)
+        answer = client.register(
+            email=email,
+            password=password,
+            display_name=display_name,
+            birth_year=birth_year,
+            guardian_email=guardian_email,
+            device_label=self._device_label,
+        )
+        self._adopt(server_url, answer, fresh_account=True)
+        return answer
+
+    def sign_in(self, *, server_url: str, email: str, password: str) -> dict[str, Any]:
+        client = self._client(server_url)
+        answer = client.login(
+            email=email, password=password, device_label=self._device_label
+        )
+        previous = self._sync.account()
+        changed_account = bool(
+            previous
+            and previous.email
+            and previous.email != (answer.get("account") or {}).get("email")
+        )
+        self._adopt(server_url, answer, fresh_account=changed_account)
+        return answer
+
+    def _adopt(self, server_url: str, answer: dict[str, Any], *, fresh_account: bool) -> None:
+        account = answer.get("account") or {}
+        tokens = answer.get("tokens") or {}
+        if fresh_account:
+            # A different account's copy has nothing to do with these records,
+            # so every one of them is news to it.
+            self._sync.forget_everything_synced()
+        self._sync.remember_sign_in(
+            server_url=server_url,
+            account=account,
+            tokens=tokens,
+            expires_at=self._expiry(tokens.get("expires_in")),
+        )
+
+    def sign_out(self) -> None:
+        """Tell the server, then forget the tokens here either way.
+
+        If the server cannot be reached the local tokens are still cleared: a
+        student asking to sign out on a shared computer has to end up signed
+        out, and the session expires on its own.
+        """
+        account = self._sync.account()
+        if account and account.refresh_token:
+            try:
+                self._client(account.server_url).logout(account.refresh_token)
+            except RemoteError as error:
+                logger.info("Sign-out could not reach the server: %s", error.message)
+        self._sync.sign_out()
+
+    def refresh_account(self) -> dict[str, Any]:
+        """Re-read the account, to notice a confirmation or a consent."""
+        answer = self._client().me(self.access_token())
+        account = self._sync.account()
+        if account:
+            self._sync.remember_sign_in(
+                server_url=account.server_url,
+                account=answer,
+                tokens={
+                    "access_token": account.access_token,
+                    "refresh_token": account.refresh_token,
+                },
+                expires_at=account.access_expires_at,
+            )
+        return answer
+
+    def resend_verification(self) -> dict[str, Any]:
+        return self._client().resend_verification(self.access_token())
+
+    def begin_password_reset(self, email: str, *, server_url: str | None = None) -> dict[str, Any]:
+        return self._client(server_url).begin_password_reset(email)
+
+    def close_account(self, *, password: str, erase: bool = True) -> dict[str, Any]:
+        answer = self._client().close_account(
+            self.access_token(), password=password, erase=erase
+        )
+        self._sync.sign_out()
+        return answer
+
+    # --------------------------------------------------------------- sync
+
+    def sync_now(self) -> SyncReport:
+        """Send what is waiting, then take what has arrived."""
+        account = self._sync.account()
+        if account is None or not account.signed_in:
+            return SyncReport(message="Not signed in, so nothing was synced.")
+
+        client = self._client(account.server_url)
+        sent = received = removed = rejected = 0
+        skipped: list[tuple[str, str, str]] = []
+        revision = account.revision
+
+        try:
+            token = self.access_token()
+
+            # --- send ---------------------------------------------------
+            for _ in range(ROUNDS):
+                waiting = self._sync.pending()
+                if not waiting:
+                    break
+                answer = client.push(
+                    token, [r.as_json() for r in waiting], self._device_label
+                )
+                outcomes = {
+                    o.get("uuid"): o.get("status") for o in answer.get("outcomes") or []
+                }
+                accepted = [
+                    r
+                    for r in waiting
+                    if outcomes.get(r.uuid) in {"stored", "unchanged"}
+                ]
+                self._sync.mark_pushed(accepted)
+                sent += sum(1 for r in accepted if not r.deleted)
+                removed += sum(1 for r in accepted if r.deleted)
+                rejected += int(answer.get("rejected_older") or 0)
+                revision = max(revision, int(answer.get("revision") or 0))
+                if len(accepted) < len(waiting):
+                    # Something was refused and will be refused again; stop
+                    # rather than spinning on the same batch.
+                    break
+
+            # --- receive ------------------------------------------------
+            for _ in range(ROUNDS):
+                answer = client.pull(token, since=revision)
+                records = answer.get("records") or []
+                if not records:
+                    revision = max(revision, int(answer.get("revision") or revision))
+                    break
+                result: ApplyResult = self._sync.apply(records)
+                received += result.applied
+                removed += result.deleted
+                skipped.extend(result.skipped)
+                if result.highest_revision <= revision and not result.skipped:
+                    break
+                revision = max(revision, result.highest_revision)
+                if not answer.get("more"):
+                    break
+
+            self._sync.note_sync(revision)
+
+        except NotSignedIn as error:
+            self._sync.note_error(error.message)
+            self._sync.sign_out()
+            return SyncReport(message=error.message)
+        except RemoteError as error:
+            self._sync.note_error(error.message)
+            return SyncReport(message=error.message, still_waiting=self._sync.pending_count())
+
+        return SyncReport(
+            sent=sent,
+            received=received,
+            removed=removed,
+            rejected=rejected,
+            still_waiting=self._sync.pending_count(),
+            skipped=skipped,
+            revision=revision,
+        )

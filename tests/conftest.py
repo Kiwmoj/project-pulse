@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from datetime import date, timedelta
+import sqlite3
 from pathlib import Path
 from typing import Iterator
 
@@ -38,12 +39,30 @@ def config(data_dir: Path) -> AppConfig:
     return AppConfig(data_dir=data_dir, log_level="WARNING", log_to_console=False)
 
 
+@pytest.fixture(scope="session")
+def _migrated_template() -> Iterator[sqlite3.Connection]:
+    """One migrated database, built once, copied by every test that needs one.
+
+    The migration chain builds 48 triggers and costs about 90 ms. Paying that
+    per test added a quarter of an hour to the suite. SQLite's own backup API
+    copies pages, including the header that carries user_version, so a copy is
+    indistinguishable from a freshly migrated database and takes a millisecond.
+    """
+    source = Database(":memory:")
+    source.connect()
+    migrate(source)
+    template = sqlite3.connect(":memory:")
+    source.connect().backup(template)
+    source.close()
+    yield template
+    template.close()
+
+
 @pytest.fixture
-def memory_db() -> Iterator[Database]:
-    """A migrated in-memory database."""
+def memory_db(_migrated_template: sqlite3.Connection) -> Iterator[Database]:
+    """A migrated in-memory database, copied from the session template."""
     db = Database(":memory:")
-    db.connect()
-    migrate(db)
+    _migrated_template.backup(db.connect())
     yield db
     db.close()
 

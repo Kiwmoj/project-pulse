@@ -466,6 +466,844 @@ _ADD_JOURNAL_TAGS: tuple[str, ...] = (
     "REFERENCES activities (id) ON DELETE SET NULL",
 )
 
+# Migration 13 gives every synced table a global id and a last-changed stamp,
+# and adds the three tables that track what is waiting to be sent, what has
+# been deleted, and which account this computer is signed in to.
+#
+# What is waiting to be sent is an outbox, not a comparison of timestamps.
+# SQLite's clock has second resolution, and even with milliseconds a student
+# who edits a record in the same tick that a sync finished would produce a
+# stamp identical to the one already confirmed, and the edit would never leave
+# their computer. A row in a table is not a measurement and cannot be a tie.
+#
+# sync_updated_at is still kept and still sent: deciding which of two
+# computers edited a record more recently is a question about wall clocks, and
+# is the server's to answer.
+#
+# Triggers do the queueing rather than the repositories. There are seventeen
+# repositories, and a delete that forgets to leave a tombstone is a record that
+# silently comes back from the dead on the other computer; a trigger cannot be
+# forgotten.
+#
+# Both the insert and the update trigger carry a WHEN clause, and both are
+# load-bearing. SQLite's recursive_triggers pragma - which PULSE leaves off -
+# blocks only a trigger re-entering itself; a trigger's own UPDATE still fires
+# the *other* trigger on the same table. The guards mean a record arriving from
+# the server, which already carries its uuid and change time, runs neither
+# trigger: it is not restamped with the local clock and it is not queued to be
+# sent straight back.
+_ADD_SYNC_TRACKING: tuple[str, ...] = (
+    # ------------------------------------------------------------ bookkeeping
+    """
+    CREATE TABLE IF NOT EXISTS sync_account (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        server_url        TEXT    NOT NULL,
+        account_id        INTEGER,
+        email             TEXT,
+        display_name      TEXT,
+        refresh_token     TEXT,
+        access_token      TEXT,
+        access_expires_at TEXT,
+        revision          INTEGER NOT NULL DEFAULT 0,
+        last_sync_at      TEXT,
+        last_error        TEXT,
+        created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+    )
+    """,
+    # What this computer still has to send. A row goes in when the application
+    # changes a record and comes out when the server confirms it.
+    """
+    CREATE TABLE IF NOT EXISTS sync_outbox (
+        kind      TEXT NOT NULL,
+        uuid      TEXT NOT NULL,
+        queued_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (kind, uuid)
+    )
+    """,
+    # A delete has to travel. Without a tombstone the other computer cannot
+    # tell a record that was removed from one it has not been told about yet,
+    # and puts it back.
+    """
+    CREATE TABLE IF NOT EXISTS sync_tombstones (
+        kind       TEXT NOT NULL,
+        uuid       TEXT NOT NULL,
+        -- Same millisecond format as sync_updated_at, and for a reason the
+        -- tests found the hard way: the server decides which of two edits is
+        -- newer by comparing these as strings. A second-resolution
+        -- '12:00:05' sorts before a millisecond '12:00:05.400', so a delete
+        -- made in the same second as the last edit would be refused as older
+        -- and the record would never die.
+        deleted_at TEXT NOT NULL
+            DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+        PRIMARY KEY (kind, uuid)
+    )
+    """,
+    # INSERT ... ON CONFLICT DO NOTHING, never INSERT OR IGNORE. Inside a
+    # trigger body SQLite replaces an OR IGNORE prefix with the conflict policy
+    # of the statement that fired the trigger, which for a plain DELETE is
+    # ABORT. Deleting an activity cascades to an UPDATE on a journal entry that
+    # is already queued, and the re-queue then aborts the whole delete. DO
+    # NOTHING is part of the INSERT itself and is honoured.
+    # ------------------------------------------------------------ user_profiles
+    "ALTER TABLE user_profiles ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE user_profiles ADD COLUMN sync_updated_at TEXT",
+    "UPDATE user_profiles SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_user_profiles_sync_uuid ON user_profiles (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'profile', sync_uuid FROM user_profiles WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_user_profiles_sync_insert AFTER INSERT ON user_profiles
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE user_profiles
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'profile', sync_uuid FROM user_profiles WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_user_profiles_sync_update AFTER UPDATE ON user_profiles
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE user_profiles
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('profile', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_user_profiles_sync_delete AFTER DELETE ON user_profiles
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('profile', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'profile' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ exercises
+    "ALTER TABLE exercises ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE exercises ADD COLUMN sync_updated_at TEXT",
+    "UPDATE exercises SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_exercises_sync_uuid ON exercises (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'exercise', sync_uuid FROM exercises WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercises_sync_insert AFTER INSERT ON exercises
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE exercises
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'exercise', sync_uuid FROM exercises WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercises_sync_update AFTER UPDATE ON exercises
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE exercises
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('exercise', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercises_sync_delete AFTER DELETE ON exercises
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('exercise', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'exercise' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ workouts
+    "ALTER TABLE workouts ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE workouts ADD COLUMN sync_updated_at TEXT",
+    "UPDATE workouts SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_workouts_sync_uuid ON workouts (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'workout', sync_uuid FROM workouts WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workouts_sync_insert AFTER INSERT ON workouts
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE workouts
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'workout', sync_uuid FROM workouts WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workouts_sync_update AFTER UPDATE ON workouts
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE workouts
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('workout', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workouts_sync_delete AFTER DELETE ON workouts
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('workout', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'workout' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ workout_exercises
+    "ALTER TABLE workout_exercises ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE workout_exercises ADD COLUMN sync_updated_at TEXT",
+    "UPDATE workout_exercises SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_workout_exercises_sync_uuid ON workout_exercises (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'workout_exercise', sync_uuid FROM workout_exercises WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workout_exercises_sync_insert AFTER INSERT ON workout_exercises
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE workout_exercises
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'workout_exercise', sync_uuid FROM workout_exercises WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workout_exercises_sync_update AFTER UPDATE ON workout_exercises
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE workout_exercises
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('workout_exercise', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_workout_exercises_sync_delete AFTER DELETE ON workout_exercises
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('workout_exercise', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'workout_exercise' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ activities
+    "ALTER TABLE activities ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE activities ADD COLUMN sync_updated_at TEXT",
+    "UPDATE activities SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_activities_sync_uuid ON activities (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'activity', sync_uuid FROM activities WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_activities_sync_insert AFTER INSERT ON activities
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE activities
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'activity', sync_uuid FROM activities WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_activities_sync_update AFTER UPDATE ON activities
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE activities
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('activity', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_activities_sync_delete AFTER DELETE ON activities
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('activity', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'activity' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ exercise_sets
+    "ALTER TABLE exercise_sets ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE exercise_sets ADD COLUMN sync_updated_at TEXT",
+    "UPDATE exercise_sets SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_exercise_sets_sync_uuid ON exercise_sets (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'exercise_set', sync_uuid FROM exercise_sets WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercise_sets_sync_insert AFTER INSERT ON exercise_sets
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE exercise_sets
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'exercise_set', sync_uuid FROM exercise_sets WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercise_sets_sync_update AFTER UPDATE ON exercise_sets
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE exercise_sets
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('exercise_set', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_exercise_sets_sync_delete AFTER DELETE ON exercise_sets
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('exercise_set', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'exercise_set' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ school_schedule
+    "ALTER TABLE school_schedule ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE school_schedule ADD COLUMN sync_updated_at TEXT",
+    "UPDATE school_schedule SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_school_schedule_sync_uuid ON school_schedule (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'schedule_block', sync_uuid FROM school_schedule WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_school_schedule_sync_insert AFTER INSERT ON school_schedule
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE school_schedule
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'schedule_block', sync_uuid FROM school_schedule WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_school_schedule_sync_update AFTER UPDATE ON school_schedule
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE school_schedule
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('schedule_block', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_school_schedule_sync_delete AFTER DELETE ON school_schedule
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('schedule_block', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'schedule_block' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ assessments
+    "ALTER TABLE assessments ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE assessments ADD COLUMN sync_updated_at TEXT",
+    "UPDATE assessments SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_assessments_sync_uuid ON assessments (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'assessment', sync_uuid FROM assessments WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_assessments_sync_insert AFTER INSERT ON assessments
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE assessments
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'assessment', sync_uuid FROM assessments WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_assessments_sync_update AFTER UPDATE ON assessments
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE assessments
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('assessment', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_assessments_sync_delete AFTER DELETE ON assessments
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('assessment', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'assessment' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ focus_sessions
+    "ALTER TABLE focus_sessions ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE focus_sessions ADD COLUMN sync_updated_at TEXT",
+    "UPDATE focus_sessions SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_focus_sessions_sync_uuid ON focus_sessions (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'focus_session', sync_uuid FROM focus_sessions WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_focus_sessions_sync_insert AFTER INSERT ON focus_sessions
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE focus_sessions
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'focus_session', sync_uuid FROM focus_sessions WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_focus_sessions_sync_update AFTER UPDATE ON focus_sessions
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE focus_sessions
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('focus_session', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_focus_sessions_sync_delete AFTER DELETE ON focus_sessions
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('focus_session', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'focus_session' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ checkins
+    "ALTER TABLE checkins ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE checkins ADD COLUMN sync_updated_at TEXT",
+    "UPDATE checkins SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_checkins_sync_uuid ON checkins (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'checkin', sync_uuid FROM checkins WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_checkins_sync_insert AFTER INSERT ON checkins
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE checkins
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'checkin', sync_uuid FROM checkins WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_checkins_sync_update AFTER UPDATE ON checkins
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE checkins
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('checkin', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_checkins_sync_delete AFTER DELETE ON checkins
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('checkin', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'checkin' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ journal_entries
+    "ALTER TABLE journal_entries ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE journal_entries ADD COLUMN sync_updated_at TEXT",
+    "UPDATE journal_entries SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_journal_entries_sync_uuid ON journal_entries (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'journal_entry', sync_uuid FROM journal_entries WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_entries_sync_insert AFTER INSERT ON journal_entries
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE journal_entries
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'journal_entry', sync_uuid FROM journal_entries WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_entries_sync_update AFTER UPDATE ON journal_entries
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE journal_entries
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('journal_entry', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_entries_sync_delete AFTER DELETE ON journal_entries
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('journal_entry', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'journal_entry' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ journal_tags
+    "ALTER TABLE journal_tags ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE journal_tags ADD COLUMN sync_updated_at TEXT",
+    "UPDATE journal_tags SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_journal_tags_sync_uuid ON journal_tags (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'journal_tag', sync_uuid FROM journal_tags WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_tags_sync_insert AFTER INSERT ON journal_tags
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE journal_tags
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'journal_tag', sync_uuid FROM journal_tags WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_tags_sync_update AFTER UPDATE ON journal_tags
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE journal_tags
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('journal_tag', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_journal_tags_sync_delete AFTER DELETE ON journal_tags
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('journal_tag', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'journal_tag' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ quests
+    "ALTER TABLE quests ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE quests ADD COLUMN sync_updated_at TEXT",
+    "UPDATE quests SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_quests_sync_uuid ON quests (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'quest', sync_uuid FROM quests WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quests_sync_insert AFTER INSERT ON quests
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE quests
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'quest', sync_uuid FROM quests WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quests_sync_update AFTER UPDATE ON quests
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE quests
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('quest', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quests_sync_delete AFTER DELETE ON quests
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('quest', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'quest' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ quest_progress
+    "ALTER TABLE quest_progress ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE quest_progress ADD COLUMN sync_updated_at TEXT",
+    "UPDATE quest_progress SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_quest_progress_sync_uuid ON quest_progress (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'quest_progress', sync_uuid FROM quest_progress WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quest_progress_sync_insert AFTER INSERT ON quest_progress
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE quest_progress
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'quest_progress', sync_uuid FROM quest_progress WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quest_progress_sync_update AFTER UPDATE ON quest_progress
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE quest_progress
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('quest_progress', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_quest_progress_sync_delete AFTER DELETE ON quest_progress
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('quest_progress', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'quest_progress' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ xp_events
+    "ALTER TABLE xp_events ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE xp_events ADD COLUMN sync_updated_at TEXT",
+    "UPDATE xp_events SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_xp_events_sync_uuid ON xp_events (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'xp_event', sync_uuid FROM xp_events WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_xp_events_sync_insert AFTER INSERT ON xp_events
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE xp_events
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'xp_event', sync_uuid FROM xp_events WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_xp_events_sync_update AFTER UPDATE ON xp_events
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE xp_events
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('xp_event', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_xp_events_sync_delete AFTER DELETE ON xp_events
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('xp_event', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'xp_event' AND uuid = OLD.sync_uuid;
+    END
+    """,
+    # ------------------------------------------------------------ achievements
+    "ALTER TABLE achievements ADD COLUMN sync_uuid TEXT",
+    "ALTER TABLE achievements ADD COLUMN sync_updated_at TEXT",
+    "UPDATE achievements SET sync_uuid = lower(hex(randomblob(16))), "
+    "    sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "WHERE sync_uuid IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_achievements_sync_uuid ON achievements (sync_uuid)",
+    "INSERT OR IGNORE INTO sync_outbox (kind, uuid) "
+    "SELECT 'achievement', sync_uuid FROM achievements WHERE sync_uuid IS NOT NULL",
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_achievements_sync_insert AFTER INSERT ON achievements
+    WHEN NEW.sync_uuid IS NULL OR NEW.sync_updated_at IS NULL
+    BEGIN
+        UPDATE achievements
+        SET sync_uuid = COALESCE(NEW.sync_uuid, lower(hex(randomblob(16)))),
+            sync_updated_at = COALESCE(
+                NEW.sync_updated_at, strftime('%Y-%m-%d %H:%M:%f', 'now')
+            )
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        SELECT 'achievement', sync_uuid FROM achievements WHERE id = NEW.id
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_achievements_sync_update AFTER UPDATE ON achievements
+    WHEN NEW.sync_updated_at IS OLD.sync_updated_at
+    BEGIN
+        UPDATE achievements
+        SET sync_updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+        WHERE id = NEW.id;
+        INSERT INTO sync_outbox (kind, uuid)
+        VALUES ('achievement', NEW.sync_uuid)
+        ON CONFLICT (kind, uuid) DO NOTHING;
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS tg_achievements_sync_delete AFTER DELETE ON achievements
+    WHEN OLD.sync_uuid IS NOT NULL
+    BEGIN
+        INSERT INTO sync_tombstones (kind, uuid)
+        VALUES ('achievement', OLD.sync_uuid)
+        ON CONFLICT (kind, uuid) DO UPDATE SET deleted_at = excluded.deleted_at;
+        DELETE FROM sync_outbox WHERE kind = 'achievement' AND uuid = OLD.sync_uuid;
+    END
+    """,
+)
+
+# Migration 14 holds usage reports until they can be sent.
+#
+# In memory would be simpler and wrong for the one report that matters most: a
+# crash report written to a list dies with the process that was crashing. A
+# table survives, so the next start sends it.
+#
+# Nothing here is kept once sent, and nothing here is a record of the student's
+# own: the payloads are counts, durations and error class names, and what may
+# go in them is decided by the server's whitelist, not by this table.
+_ADD_TELEMETRY_QUEUE: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS telemetry_queue (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind        TEXT    NOT NULL,
+        payload     TEXT    NOT NULL DEFAULT '{}',
+        occurred_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+        attempts    INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_telemetry_queue_time ON telemetry_queue (occurred_at)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -522,6 +1360,16 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=12,
         name="journal_tags_and_milestones",
         statements=_ADD_JOURNAL_TAGS,
+    ),
+    Migration(
+        version=13,
+        name="sync_tracking",
+        statements=_ADD_SYNC_TRACKING,
+    ),
+    Migration(
+        version=14,
+        name="telemetry_queue",
+        statements=_ADD_TELEMETRY_QUEUE,
     ),
 )
 

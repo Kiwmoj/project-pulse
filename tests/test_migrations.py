@@ -37,7 +37,25 @@ EXPECTED_TABLES = {
     "checkins",
     "journal_tags",
     "schema_migrations",
+    # Migration 13: what has to be sent, what was deleted, and which account
+    # this computer is signed in to.
+    "sync_account",
+    "sync_outbox",
+    "sync_tombstones",
+    # Migration 14: usage reports waiting to be sent.
+    "telemetry_queue",
 }
+
+#: Columns migration 13 adds to every synced table. A test checking that an
+#: earlier migration left stored data alone compares without them, so it keeps
+#: testing what it means rather than breaking on every later column.
+SYNC_COLUMNS = {"sync_uuid", "sync_updated_at"}
+
+
+def without_sync_columns(rows) -> list[dict]:
+    return [
+        {k: v for k, v in dict(row).items() if k not in SYNC_COLUMNS} for row in rows
+    ]
 
 
 def test_fresh_database_reaches_the_target_version(tmp_path: Path) -> None:
@@ -489,9 +507,9 @@ def test_assessments_arrive_without_touching_the_timetable(tmp_path: Path) -> No
         assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
 
         assert "assessments" in db.table_names()
-        assert [dict(row) for row in db.query_all("SELECT * FROM school_schedule")] == [
-            dict(row) for row in before
-        ]
+        assert without_sync_columns(
+            db.query_all("SELECT * FROM school_schedule")
+        ) == without_sync_columns(before)
         db.execute(
             "INSERT INTO assessments (title, due_on) VALUES (?, ?)",
             ("Physics paper 2", "2026-05-18"),
@@ -563,14 +581,14 @@ def test_check_ins_arrive_without_touching_what_was_already_stored(
             "INSERT INTO assessments (title, due_on) VALUES (?, ?)",
             ("Physics paper 2", "2026-05-18"),
         )
-        before = [dict(row) for row in db.query_all("SELECT * FROM assessments")]
+        before = db.query_all("SELECT * FROM assessments")
 
         assert migrate(db, MIGRATIONS) == TARGET_SCHEMA_VERSION
 
         assert "checkins" in db.table_names()
-        assert [
-            dict(row) for row in db.query_all("SELECT * FROM assessments")
-        ] == before
+        assert without_sync_columns(
+            db.query_all("SELECT * FROM assessments")
+        ) == without_sync_columns(before)
     finally:
         db.close()
 
