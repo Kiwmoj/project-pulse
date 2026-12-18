@@ -1043,3 +1043,51 @@ def test_removing_a_catalogue_exercise_asks_and_says_what_is_kept(
 
     assert asked and "Goblet squat" in asked[0]
     assert trained.exercises.get(exercise.id) is None
+
+
+class TestTheToolbarWhenThereIsNothingToFilter:
+    """A search box above the words "No training plans yet" sorts nothing.
+
+    The distinction that matters: no plans *at all* means there is nothing to
+    filter, so the toolbar goes. A filter that happens to match nothing is the
+    opposite case - the toolbar is exactly what undoes it, so it stays. The
+    Strength tab already did this; the Plans tab did not.
+    """
+
+    @staticmethod
+    def _page(theme, context: DataContext, settings: SettingsService):
+        from pulse.ui.navigation import NAV_PAGES
+        from pulse.ui.pages.training_page import TrainingPage
+
+        spec = next(page for page in NAV_PAGES if page.key == "training")
+        return TrainingPage(spec, theme, Services.build(context, settings))
+
+    def test_it_is_hidden_when_there_are_no_plans(
+        self, theme, context: DataContext, settings: SettingsService
+    ) -> None:
+        page = self._page(theme, context, settings)
+        page.on_show()
+        assert page._plans_toolbar.isHidden()  # noqa: SLF001
+
+    def test_it_appears_once_there_are_plans(
+        self, theme, context: DataContext, settings: SettingsService
+    ) -> None:
+        from pulse.data.library import install_library
+
+        install_library(context)
+        page = self._page(theme, context, settings)
+        page.on_show()
+        assert not page._plans_toolbar.isHidden()  # noqa: SLF001
+
+    def test_it_stays_when_a_filter_matches_nothing(
+        self, theme, context: DataContext, settings: SettingsService
+    ) -> None:
+        from pulse.data.library import install_library
+
+        install_library(context)
+        page = self._page(theme, context, settings)
+        page.on_show()
+        page._on_search("nothing on earth matches this")  # noqa: SLF001
+        assert not page._plans_toolbar.isHidden(), (  # noqa: SLF001
+            "hiding it here would leave no way to clear the search"
+        )

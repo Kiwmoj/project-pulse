@@ -223,7 +223,8 @@ class TrainingPage(BasePage):
         self._summary_layout = vbox(self._summary_host, margins=0, spacing=0)
         plans.addWidget(self._summary_host)
 
-        plans.addWidget(self._build_toolbar())
+        self._plans_toolbar = self._build_toolbar()
+        plans.addWidget(self._plans_toolbar)
 
         self._list_host = QFrame(self._plans_host)
         self._list_layout = vbox(self._list_host, margins=0, spacing=self.theme.metrics.card_gap)
@@ -366,6 +367,17 @@ class TrainingPage(BasePage):
 
     def _render_plans(self, library: PlanLibrary) -> None:
         clear_layout(self._list_layout)
+
+        # A search box, five sort options and five filter chips above the
+        # words "No training plans yet" is a lot of machinery for sorting
+        # nothing. The Strength tab already hid its toolbar in this case;
+        # this one did not.
+        #
+        # The distinction matters: no plans *at all* means there is nothing
+        # to filter, so the toolbar goes. A filter that happens to match
+        # nothing is the opposite case - the toolbar is exactly what they
+        # need to undo it, so it stays.
+        self._plans_toolbar.setVisible(library.has_plans)
 
         if not library.has_plans:
             self._list_layout.addWidget(self._no_plans_yet())

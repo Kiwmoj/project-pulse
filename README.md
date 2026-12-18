@@ -928,6 +928,16 @@ Stated plainly, because a build that hides these is not finished:
   laptop, including the timer that drives them, but no email has been sent
   through a real provider and no guardian has clicked a consent link in a real
   inbox.
+* **A record from a newer Pulse could stop a page drawing.** The schema
+  constrains `intensity` to three values but does not constrain
+  `activity_type`, so SQLite accepts any string there while the model refuses
+  to read one it does not recognise. Nothing reachable today writes such a
+  row - the repositories all go through the model - but syncing does write
+  rows straight from a payload, so the first time a newer Pulse adds an
+  activity type and syncs to an older one, the older one would store it and
+  then raise on the Activity page. The fix belongs at the sync boundary,
+  where an unreadable record should be reported as skipped rather than
+  stored; it is not written yet.
 * **Syncing resolves conflicts by taking the later edit.** The value that lost
   is kept on the server in `sync_conflicts` rather than discarded, but no
   screen shows it to the student yet: they would have to ask whoever runs the
