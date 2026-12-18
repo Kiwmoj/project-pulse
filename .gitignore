@@ -23,3 +23,9 @@ packaging/*.pfx
 .env
 *.env
 !*.env.example
+
+# Generated deployment secrets. These are real production values: the signing
+# key forges every access token on the server, and the admin token reads every
+# message students send.
+deploy/fly-secrets.local.txt
+*.local.txt

@@ -1,0 +1,81 @@
+# Deploy the account server to Fly.io.
+#
+# Runs the tests first and refuses to deploy if any fail. A broken account
+# server is not an inconvenience: students cannot sign in, and guardians'
+# approvals cannot be collected.
+#
+# Deliberately never runs on pull_request. This repository is public, and a
+# workflow with the Fly token available to a fork's pull request hands that
+# token to anybody who opens one.
+
+name: Fly - deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/fly-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deploy at a time, and a newer push supersedes one already queued.
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r server/requirements.txt
+          python -m pip install pytest-timeout
+
+      - name: Run the server's tests
+        run: python -m pytest server/tests -q -p no:randomly --timeout=120
+
+  deploy:
+    name: Deploy
+    needs: test
+    runs-on: ubuntu-latest
+    # See the note in fly-setup.yml about gating this behind an Environment
+    # with a required reviewer.
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # See the note in fly-setup.yml about pinning this to a commit SHA.
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only
+
+      - name: Check it from the outside
+        env:
+          PULSE_ADMIN_TOKEN: ${{ secrets.PULSE_ADMIN_TOKEN }}
+        working-directory: .
+        run: |
+          # The same checks you would run by hand: is it actually HTTPS, is it
+          # still in development mode with the email links readable, is email
+          # configured, does the consent link refuse to act on a GET.
+          app=$(grep '^app = ' server/fly.toml | cut -d'"' -f2)
+          python tools/check_deployment.py \
+            "https://${app}.fly.dev" --admin-token "$PULSE_ADMIN_TOKEN"

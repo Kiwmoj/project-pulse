@@ -902,11 +902,13 @@ Stated plainly, because a build that hides these is not finished:
   the screen anyway - a window that cannot be closed is the worse fault -
   and those three pages will cut off at the right.
 * **Nothing has been deployed.** The Dockerfile, the Fly.io, Render and
-  Docker Compose configurations are written and parse, the server runs with
-  container-style environment variables, and the deployment checker has been
-  run against both a development and a production-mode server. But no image
-  has been built - there is no Docker on the machine this was written on - and
-  nothing has run on a real host.
+  Docker Compose configurations and the two GitHub workflows are written and
+  parse, the server runs with container-style environment variables, its 200
+  tests pass under the exact command the deploy workflow runs, and the
+  deployment checker has been run against both a development and a
+  production-mode server. But no image has ever been built - there is no
+  Docker on the machine this was written on, and Windows Smart App Control
+  blocks flyctl from running there - and nothing has touched a real host.
 * **Accounts and syncing have never run against a server on the open
   internet.** The server is tested end to end - 180 tests, plus the whole flow
   driven over real HTTP against `python -m pulse_server` on a laptop - but
