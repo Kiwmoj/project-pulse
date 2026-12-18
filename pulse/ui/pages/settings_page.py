@@ -45,6 +45,7 @@ from pulse.ui.widgets.labels import caption, secondary, styled_label
 from pulse.ui.widgets.layout_helpers import divider, hbox, sync_height_for_width, vbox
 from pulse.ui.widgets.section import PageHeader
 from pulse.ui.dialogs.account_dialog import CREATE, SIGN_IN, AccountDialog
+from pulse.ui.dialogs.close_account_dialog import CloseAccountDialog
 from pulse.ui.dialogs.confirm import confirm
 from pulse.ui.dialogs.feedback_dialog import FeedbackDialog
 from pulse.ui.dialogs.reporting_notice import ReportingNotice
@@ -454,12 +455,31 @@ class SettingsPage(BasePage):
         self._sign_out_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._sign_out_button.clicked.connect(self._sign_out)
 
+        # Shown only while the address is unconfirmed. Without it a student
+        # whose email never arrived is stuck with an account that can never
+        # sync and no way to ask again.
+        self._resend_button = QPushButton("Send the confirmation email again", card)
+        self._resend_button.setObjectName("GhostButton")
+        self._resend_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._resend_button.clicked.connect(self._resend_verification)
+
+        self._close_button = QPushButton("Close my account", card)
+        self._close_button.setObjectName("GhostButton")
+        self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_button.setToolTip(
+            "Closes the account on the server and erases its copy of your "
+            "records. Everything on this computer stays."
+        )
+        self._close_button.clicked.connect(self._close_account)
+
         self._account_actions.add_widgets(
             [
                 self._sign_in_button,
                 self._create_button,
                 self._sync_button,
+                self._resend_button,
                 self._sign_out_button,
+                self._close_button,
             ]
         )
         card.add_widget(self._account_actions)
@@ -479,6 +499,10 @@ class SettingsPage(BasePage):
         self._create_button.setVisible(not signed_in)
         self._sync_button.setVisible(signed_in)
         self._sign_out_button.setVisible(signed_in)
+        self._close_button.setVisible(signed_in)
+        self._resend_button.setVisible(
+            signed_in and bool(summary.get("needs_verifying"))
+        )
 
         if not signed_in:
             _say(
@@ -487,15 +511,28 @@ class SettingsPage(BasePage):
             )
         else:
             waiting = int(summary.get("waiting_to_send") or 0)
-            when = summary.get("last_sync_at") or "never"
             bits = [f"Signed in as {summary.get('email')} on {summary.get('server')}."]
-            bits.append(f"Last synced: {when}.")
-            if waiting:
+            blocked = str(summary.get("waiting_for") or "")
+            if blocked:
+                # Say what is being waited for rather than only that nothing
+                # is happening. A student whose email never arrived otherwise
+                # has no idea anything is wrong, let alone what.
+                bits.append(f"Not syncing yet: waiting for {blocked}.")
+                if waiting:
+                    bits.append(
+                        f"{waiting} record is ready to send and is safe on this "
+                        "computer meanwhile."
+                        if waiting == 1
+                        else f"{waiting} records are ready to send and are safe "
+                        "on this computer meanwhile."
+                    )
+            else:
+                bits.append(f"Last synced: {summary.get('last_sync_at') or 'never'}.")
                 bits.append(
                     f"{waiting} record{'s' if waiting != 1 else ''} waiting to be sent."
+                    if waiting
+                    else "Nothing is waiting to be sent."
                 )
-            else:
-                bits.append("Nothing is waiting to be sent.")
             _say(self._account_status, " ".join(bits))
         if summary.get("last_error"):
             _say(self._sync_status, str(summary["last_error"]))
@@ -579,6 +616,61 @@ class SettingsPage(BasePage):
             on_done=lambda _: (_say(self._sync_status, "Signed out."), self._refresh_account()),
             on_failed=lambda e: (_say(self._sync_status, str(e)), self._refresh_account()),
         )
+
+    def _resend_verification(self) -> None:
+        if self._accounts is None or self._worker.busy:
+            return
+        self._resend_button.setEnabled(False)
+        _say(self._sync_status, "Asking the server to send it again…")
+        self._worker.run(
+            self._accounts.resend_verification,
+            on_done=self._resent,
+            on_failed=self._resend_failed,
+        )
+
+    def _resent(self, answer: dict) -> None:
+        self._resend_button.setEnabled(True)
+        _say(
+            self._sync_status,
+            "Sent. Check your inbox, and the spam folder."
+            if answer.get("sent")
+            else str(answer.get("detail") or "That address is already confirmed."),
+        )
+        self._refresh_account()
+
+    def _resend_failed(self, error: Exception) -> None:
+        self._resend_button.setEnabled(True)
+        _say(self._sync_status, getattr(error, "message", str(error)))
+
+    def _close_account(self) -> None:
+        if self._accounts is None or self._worker.busy:
+            return
+        account = self._accounts.account()
+        if account is None:
+            return
+        dialog = CloseAccountDialog(
+            self.theme, email=account.email or "this account", parent=self
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        password, erase = dialog.password, dialog.erase
+        _say(self._sync_status, "Closing the account…")
+        self._worker.run(
+            lambda: self._accounts.close_account(password=password, erase=erase),
+            on_done=self._closed,
+            on_failed=lambda error: (
+                _say(self._sync_status, getattr(error, "message", str(error))),
+                self._refresh_account(),
+            ),
+        )
+
+    def _closed(self, answer: dict) -> None:
+        _say(
+            self._sync_status,
+            str(answer.get("detail"))
+            or "The account is closed. Your records on this computer are untouched.",
+        )
+        self._refresh_account()
 
     # ------------------------------------------------------------- reporting
 

@@ -91,10 +91,31 @@ class SyncAccount:
     revision: int
     last_sync_at: str | None
     last_error: str | None
+    email_verified: bool = False
+    guardian_consent_required: bool = False
+    guardian_consent_given: bool = False
 
     @property
     def signed_in(self) -> bool:
         return bool(self.refresh_token and self.email)
+
+    @property
+    def can_sync(self) -> bool:
+        """Signed in, confirmed, and approved if approval was needed."""
+        if not (self.signed_in and self.email_verified):
+            return False
+        return self.guardian_consent_given or not self.guardian_consent_required
+
+    @property
+    def waiting_for(self) -> str:
+        """Why syncing is not happening, in words, or empty if it is."""
+        if not self.signed_in:
+            return ""
+        if not self.email_verified:
+            return "your email address to be confirmed"
+        if self.guardian_consent_required and not self.guardian_consent_given:
+            return "a parent or guardian to approve the account"
+        return ""
 
 
 class SyncService:
@@ -124,6 +145,9 @@ class SyncService:
             revision=row["revision"],
             last_sync_at=row["last_sync_at"],
             last_error=row["last_error"],
+            email_verified=bool(row["email_verified"]),
+            guardian_consent_required=bool(row["guardian_consent_required"]),
+            guardian_consent_given=bool(row["guardian_consent_given"]),
         )
 
     def remember_server(self, server_url: str) -> None:
@@ -150,8 +174,10 @@ class SyncService:
                 """
                 INSERT INTO sync_account
                     (id, server_url, account_id, email, display_name,
-                     refresh_token, access_token, access_expires_at, last_error)
-                VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL)
+                     refresh_token, access_token, access_expires_at, last_error,
+                     email_verified, guardian_consent_required,
+                     guardian_consent_given)
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET
                     server_url        = excluded.server_url,
                     account_id        = excluded.account_id,
@@ -160,7 +186,10 @@ class SyncService:
                     refresh_token     = excluded.refresh_token,
                     access_token      = excluded.access_token,
                     access_expires_at = excluded.access_expires_at,
-                    last_error        = NULL
+                    last_error        = NULL,
+                    email_verified    = excluded.email_verified,
+                    guardian_consent_required = excluded.guardian_consent_required,
+                    guardian_consent_given    = excluded.guardian_consent_given
                 """,
                 (
                     server_url.rstrip("/"),
@@ -170,6 +199,9 @@ class SyncService:
                     tokens.get("refresh_token"),
                     tokens.get("access_token"),
                     expires_at,
+                    1 if account.get("email_verified") else 0,
+                    1 if account.get("guardian_consent_required") else 0,
+                    1 if account.get("guardian_consent_given") else 0,
                 ),
             )
 
@@ -513,4 +545,7 @@ class SyncService:
             "last_sync_at": account.last_sync_at if account else None,
             "last_error": account.last_error if account else None,
             "waiting_to_send": self.pending_count(),
+            "can_sync": bool(account and account.can_sync),
+            "needs_verifying": bool(account and account.signed_in and not account.email_verified),
+            "waiting_for": account.waiting_for if account else "",
         }

@@ -111,7 +111,8 @@ journal back, and saying so is more useful than implying otherwise.
 
 PULSE can send a short report about how the application itself is behaving.
 Four rules, each enforced in `pulse/services/telemetry_service.py` and tested
-in `tests/test_reporting.py`:
+in `tests/test_reporting.py`, with the sending itself in
+`pulse/ui/background.py` and tested in `tests/test_background_work.py`:
 
 1. **Nothing is collected before the student has been told.** Until the notice
    has been shown and answered, `record()` drops everything. There is no window
@@ -127,6 +128,21 @@ in `tests/test_reporting.py`:
    dropped again by the server's own whitelist. A test asserts that no event
    declares a field named `notes`, `title`, `text`, `body`, `message`, `name`
    or `email`.
+
+### When they are sent
+
+Not the moment they happen. Reports are written to a table on this computer
+and sent in batches: about eight seconds after PULSE starts, and then roughly
+every fifteen minutes while it is open. Syncing runs on the same timer.
+
+That has two consequences worth knowing:
+
+* **Closing PULSE does not flush them.** Quitting must not wait on a network.
+  Whatever is queued goes with the next start, which is also why a crash
+  report survives the crash that produced it.
+* **Nothing is attempted at all until this computer has been pointed at a
+  PULSE server.** Not a default address, not localhost. No server entered
+  means the timer finds nothing to do and opens no connection.
 
 ### What a report contains
 

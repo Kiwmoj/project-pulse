@@ -772,6 +772,10 @@ every page, and fails if anything tried to connect.
   student's records on a Pulse server so they can sign in on another computer
   and find their work. Pulse does not need one, nothing is gated behind one,
   and signing out never removes anything from the computer.
+* **Syncing and reporting run on a timer** - about eight seconds after start,
+  then roughly every fifteen minutes - rather than only when a button is
+  pressed. On a computer that has never been pointed at a server the timer
+  finds nothing to do and opens no connection.
 * **There is no default server and no Pulse-operated one.** The address is
   typed in by the student, Pulse only ever talks to that one, and if nobody has
   typed one there is nowhere for anything to go.
@@ -902,11 +906,13 @@ Stated plainly, because a build that hides these is not finished:
   the screen anyway - a window that cannot be closed is the worse fault -
   and those three pages will cut off at the right.
 * **Nothing has been deployed.** The Dockerfile, the Fly.io, Render and
-  Docker Compose configurations are written and parse, the server runs with
-  container-style environment variables, and the deployment checker has been
-  run against both a development and a production-mode server. But no image
-  has been built - there is no Docker on the machine this was written on - and
-  nothing has run on a real host.
+  Docker Compose configurations and the two GitHub workflows are written and
+  parse, the server runs with container-style environment variables, its 200
+  tests pass under the exact command the deploy workflow runs, and the
+  deployment checker has been run against both a development and a
+  production-mode server. But no image has ever been built - there is no
+  Docker on the machine this was written on, and Windows Smart App Control
+  blocks flyctl from running there - and nothing has touched a real host.
 * **Accounts and syncing have never run against a server on the open
   internet.** The server is tested end to end - 180 tests, plus the whole flow
   driven over real HTTP against `python -m pulse_server` on a laptop - but
@@ -917,6 +923,11 @@ Stated plainly, because a build that hides these is not finished:
   hosted instance, and no plan for one in this repository. Accounts do nothing
   until somebody follows `docs/account-server.md` and stands one up, which is
   a commitment to holding children's data, not a deployment step.
+* **Syncing and reporting have never run against a server on the open
+  internet.** They work end to end against `python -m pulse_server` on a
+  laptop, including the timer that drives them, but no email has been sent
+  through a real provider and no guardian has clicked a consent link in a real
+  inbox.
 * **Syncing resolves conflicts by taking the later edit.** The value that lost
   is kept on the server in `sync_conflicts` rather than discarded, but no
   screen shows it to the student yet: they would have to ask whoever runs the

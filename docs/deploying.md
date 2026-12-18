@@ -77,11 +77,109 @@ own computer and sends what it has when the server comes back.
 
 Volumes on Fly are real block storage attached to the machine, which is what
 SQLite wants. Expect around $5/month for a small machine and a 1 GB volume.
-**Check the current pricing page** — Fly's free allowance has changed more
+**Check the current pricing page** - Fly's free allowance has changed more
 than once and most articles about it are out of date.
 
+`server/fly.toml` already mounts the volume at `/data`, forces HTTPS, sets the
+health check, and keeps one machine running. It deliberately does **not**
+scale to zero: a student syncing would wait for a cold start, and a machine
+that stops holds the only copy of the write-ahead log.
+
+It lives in `server/`, beside the Dockerfile, and has to. Fly builds with the
+directory containing `fly.toml` as the Docker build context, and the
+Dockerfile copies `requirements.txt` and `pulse_server/` from it. Put
+`fly.toml` in a tidy `deploy/` folder instead and the build fails on the first
+`COPY`, complaining about a file that is plainly right there.
+`tests/test_fly_config.py` asserts the two stay together, along with the other
+things that have to agree across three files: that the volume is mounted
+exactly where `PULSE_SERVER_DATA` points, that Fly routes to the port the
+server listens on, and that no secret is committed in `fly.toml`.
+
+#### Deploying without flyctl on your machine
+
+The normal route is `fly deploy` from your own computer. That is not always
+possible, and on the machine PULSE was built on it is not: **Windows Smart App
+Control blocks flyctl from running.** flyctl installs fine through winget and
+then refuses to start, with "An Application Control policy has blocked this
+file".
+
+Smart App Control can be turned off - Windows Security → App & browser control
+→ Smart App Control settings - but think before you do. **It cannot be turned
+back on without reinstalling Windows.** Switching off a system-wide protection
+permanently, to install one command-line tool, is a bad trade.
+
+So deploy from GitHub Actions instead. flyctl runs on the Linux runner, which
+needs nothing installed locally and touches no security setting on your
+machine. Two workflows are in `.github/workflows/`:
+
+| Workflow | When |
+|---|---|
+| `fly-setup.yml` | Once, by hand, from the Actions tab. Creates the app, creates the volume, sets the secrets. |
+| `fly-deploy.yml` | On every push to `main` that touches `server/`, and on demand. Runs the tests first and refuses to deploy if any fail. |
+
+Neither runs on `pull_request`. This repository is public, and a workflow with
+the Fly token available to a fork's pull request hands that token to anybody
+who opens one.
+
+#### The order to do it in
+
+1. **Make a Fly account** at fly.io and add a card. This part is yours: it is
+   an account in your name with a payment method on it.
+
+2. **Create a deploy token.** Fly dashboard → Tokens, or `fly tokens create
+   deploy` if you have a machine that can run flyctl. A deploy token is
+   narrower than a personal one; prefer it.
+
+3. **Set up email.** Any SMTP provider. Do this before deploying: without it
+   the server refuses to start, because every account would strand at the
+   confirmation step.
+
+4. **Add the repository secrets.** Settings → Secrets and variables → Actions:
+
+   | Secret | Where it comes from |
+   |---|---|
+   | `FLY_API_TOKEN` | step 2 |
+   | `PULSE_SECRET_KEY` | generated for you - see below |
+   | `PULSE_ADMIN_TOKEN` | generated for you - see below |
+   | `PULSE_SMTP_HOST` `PULSE_SMTP_USER` `PULSE_SMTP_PASSWORD` `PULSE_SMTP_SENDER` | step 3 |
+
+   `PULSE_SECRET_KEY` and `PULSE_ADMIN_TOKEN` have already been generated into
+   `deploy/fly-secrets.local.txt`, which is in `.gitignore` and must stay
+   there. That file explains what each one can do if it leaks.
+
+   You can paste them into the GitHub web interface, or set them from the
+   command line, which avoids a mis-copy:
+
+   ```powershell
+   gh secret set PULSE_SECRET_KEY --repo Kiwmoj/project-pulse
+   ```
+
+   ```powershell
+   gh secret set PULSE_ADMIN_TOKEN --repo Kiwmoj/project-pulse
+   ```
+
+   Each prompts for the value; paste it and press Enter. Nothing is echoed
+   and nothing is written to your shell history.
+
+5. **Choose a name** and put it in `server/fly.toml` as `app = "..."`. It
+   becomes `https://<name>.fly.dev`, which students will type, so pick
+   something you are happy to say out loud.
+
+6. **Run `Fly - first-time setup`** from the Actions tab, with that name and a
+   region (`lhr` London, `iad` Virginia, `syd` Sydney). It creates the app and
+   the volume and stages the secrets.
+
+7. **Push, or run `Fly - deploy` by hand.** It runs the server's 200 tests,
+   deploys, and then checks the live address from the outside - the same
+   checks `tools/check_deployment.py` makes, as the last step of the job. If
+   anything is wrong the deploy goes red rather than quietly succeeding.
+
+#### If you would rather do it from a machine that can run flyctl
+
+Another computer, a Mac, a Linux box, or Windows without Smart App Control:
+
 ```powershell
-cd deploy
+cd server
 ```
 
 ```powershell
@@ -93,17 +191,11 @@ fly volumes create pulse_data --size 1 --region lhr
 ```
 
 ```powershell
-fly secrets set PULSE_SECRET_KEY="$(python -m pulse_server --secret)" PULSE_BASE_URL="https://your-pulse-server.fly.dev"
+fly deploy --remote-only
 ```
 
-```powershell
-fly deploy
-```
-
-`deploy/fly.toml` already mounts the volume at `/data`, forces HTTPS, sets the
-health check, and keeps one machine running. It deliberately does **not**
-scale to zero: a student syncing would wait for a cold start, and a machine
-that stops holds the only copy of the write-ahead log.
+`--remote-only` builds on Fly's builder, so you do not need Docker locally
+either.
 
 ### C. Render or Railway
 
@@ -164,7 +256,26 @@ quiet when you get them wrong:
 - Does the guardian-consent link open a page rather than acting on a `GET`?
 - Is the digest readable without a token?
 
-It exits non-zero if anything is wrong, so it can gate a deploy.
+It exits non-zero if anything is wrong, so it can gate a deploy. The deploy
+workflow runs it as its last step, so a deployment that builds but is
+misconfigured goes red rather than quietly succeeding.
+
+### Then, in the application
+
+1. **Settings → Your account → Create an account**, with your server's
+   address. A student under 16 is asked for a guardian's email here.
+2. Confirm the address from the email. Nothing syncs until you do, and the
+   Settings page says so in words: *"Not syncing yet: waiting for your email
+   address to be confirmed."*
+3. Record something, wait a minute, and check the server has it:
+
+   ```powershell
+   python -m pulse_server --digest --days 1
+   ```
+
+   Syncing runs about eight seconds after PULSE starts and then roughly every
+   fifteen minutes, so you do not have to press anything - but **Sync now** is
+   there if you are impatient.
 
 ---
 
@@ -186,15 +297,26 @@ twice.
 ## What is not done
 
 - **None of this has been deployed.** The Dockerfile, `fly.toml`,
-  `render.yaml` and compose file are written and they parse, the server runs
-  correctly with container-style environment variables, and the checker has
-  been run against both a development and a production-mode server. But no
-  image has been built — there is no Docker on the machine this was written on
-  — and nothing has run on a real host. Expect to fix something on the first
-  try.
-- **No CI, no automated deploy.** Push, then deploy by hand.
+  `render.yaml`, the compose file and both GitHub workflows are written and
+  they parse; the server runs correctly with container-style environment
+  variables; the server's 200 tests pass under exactly the command the deploy
+  workflow runs; and `tools/check_deployment.py` has been run against both a
+  development and a production-mode server, failing the first and passing the
+  second. But **no image has ever been built** - there is no Docker on the
+  machine this was written on, and flyctl will not run there either - and
+  nothing has touched a real host. Expect to fix something on the first try.
+  The likeliest candidates are a flyctl flag that has changed and the exact
+  shape of `flyctl volumes list` output.
+- **The deploy workflow has never run.** It is correct as far as it can be
+  checked without a Fly account, which is not the same as working.
+- **The server's tests run in CI; the desktop application's do not.** The
+  deploy workflow installs only `server/requirements.txt`, because PySide6 on
+  a runner is a slow install for a workflow whose job is to ship the server.
+  The 1,077 desktop tests still have to be run locally before pushing.
 - **One machine only.** The rate limiter keeps its counts in memory and the
   database is a single SQLite file. A second instance would have its own of
   both. Scaling means replacing the storage layer first, and the storage layer
   is deliberately small and honest about being SQLite rather than hiding it
   behind an ORM.
+- **No backup runs by itself.** See *Backing it up* above, and decide on a
+  schedule before launch rather than after somebody asks.

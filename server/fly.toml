@@ -6,7 +6,13 @@
 # you read anywhere, including here: Fly's free allowance has changed more
 # than once and the blogs that describe it are usually out of date.
 #
-# Before the first deploy, from this directory:
+# This file lives beside the Dockerfile on purpose. Fly builds with the
+# directory holding fly.toml as the Docker build context, and the Dockerfile
+# copies requirements.txt and pulse_server/ from it. Keeping fly.toml anywhere
+# else - a tidy deploy/ folder, say - makes the build fail on the first COPY
+# with a message about a file that is plainly right there.
+#
+# Before the first deploy, from this directory (server/):
 #
 #   fly launch --no-deploy --copy-config --name <your-app-name>
 #   fly volumes create pulse_data --size 1 --region lhr
@@ -24,7 +30,7 @@ app = "pulse-accounts"
 primary_region = "lhr"
 
 [build]
-  dockerfile = "../server/Dockerfile"
+  dockerfile = "Dockerfile"
 
 [env]
   # The volume is mounted here, so the database survives a deploy. Without

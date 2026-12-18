@@ -1304,6 +1304,18 @@ _ADD_TELEMETRY_QUEUE: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS ix_telemetry_queue_time ON telemetry_queue (occurred_at)",
 )
 
+# Migration 15 remembers what the server last said about the account, so the
+# interface can explain why syncing is not happening without asking the server
+# first - which it cannot do while the reason is that it cannot reach it.
+#
+# Without this, a student whose confirmation email never arrived sees "not
+# syncing" and has no way to ask for another one.
+_ADD_ACCOUNT_STATE: tuple[str, ...] = (
+    "ALTER TABLE sync_account ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sync_account ADD COLUMN guardian_consent_required INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sync_account ADD COLUMN guardian_consent_given INTEGER NOT NULL DEFAULT 0",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="initial_schema", statements=_INITIAL_SCHEMA),
     Migration(
@@ -1370,6 +1382,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         version=14,
         name="telemetry_queue",
         statements=_ADD_TELEMETRY_QUEUE,
+    ),
+    Migration(
+        version=15,
+        name="account_state",
+        statements=_ADD_ACCOUNT_STATE,
     ),
 )
 
