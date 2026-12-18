@@ -45,6 +45,14 @@ class SyncReport:
     rejected: int = 0
     still_waiting: int = 0
     skipped: list[tuple[str, str, str]] = None  # type: ignore[assignment]
+    unreadable: int = 0
+    """Records left on the server because this version cannot read them.
+
+    Counted separately from the rest of :attr:`skipped`, which will arrive by
+    themselves once the records they point at do. These will not, so they are
+    said out loud instead of being left to a log file.
+    """
+
     revision: int = 0
     message: str = ""
 
@@ -75,8 +83,21 @@ class SyncReport:
             parts.append(f"{self.rejected} kept on the server's copy")
         if self.still_waiting:
             parts.append(f"{self.still_waiting} still to send")
-        if not parts:
+        if not parts and not self.unreadable:
             return "Already up to date."
+        if self.unreadable:
+            # Never silent. A record that stayed on the server is a record the
+            # student cannot see here, and they are owed the reason.
+            many = self.unreadable != 1
+            left = (
+                f"{self.unreadable} record{'s' if many else ''} "
+                f"{'were' if many else 'was'} left on the server because this "
+                f"version of PULSE cannot read {'them' if many else 'it'} yet. "
+                f"Updating PULSE will bring {'them' if many else 'it'} in."
+            )
+            if not parts:
+                return left
+            return "Synced: " + ", ".join(parts) + ". " + left
         return "Synced: " + ", ".join(parts) + "."
 
 
@@ -89,10 +110,33 @@ class AccountService:
         *,
         client_factory: Callable[[str], RemoteClient] = RemoteClient,
         device_label: str = "",
+        settings: Any = None,
     ) -> None:
         self._sync = sync
         self._client_factory = client_factory
         self._device_label = device_label
+        #: Optional. Used only to remember where to start pulling again when a
+        #: record could not be read; without it the sync still works, it just
+        #: cannot offer those records a second chance after an update.
+        self._settings = settings
+
+    # ------------------------------------- records a later version can read
+
+    def _unreadable_from(self) -> int:
+        if self._settings is None:
+            return 0
+        try:
+            return int(self._settings.unreadable_from())
+        except (AttributeError, TypeError, ValueError):
+            return 0
+
+    def _remember_unreadable_from(self, revision: int) -> None:
+        if self._settings is None:
+            return
+        try:
+            self._settings.set_unreadable_from(max(0, int(revision)))
+        except (AttributeError, TypeError, ValueError):  # pragma: no cover
+            logger.debug("Could not remember where to resume pulling from")
 
     # ------------------------------------------------------------- state
 
@@ -304,8 +348,9 @@ class AccountService:
             return SyncReport(message="Not signed in, so nothing was synced.")
 
         client = self._client(account.server_url)
-        sent = received = removed = rejected = 0
+        sent = received = removed = rejected = unreadable = 0
         skipped: list[tuple[str, str, str]] = []
+        deferred: list[dict] = []
 
         # How far this computer has *pulled*. Deliberately separate from
         # anything a push returns. A push answers with the account's revision
@@ -315,6 +360,19 @@ class AccountService:
         # successful sync. The cursor only ever moves over records that have
         # actually been applied here.
         cursor = account.revision
+
+        # Where to *ask* from, which is not always the cursor. If an earlier
+        # sync met a record this version could not read, the cursor moved past
+        # it - it had to, or the pull would ask for the same page forever - so
+        # asking from the cursor would never mention it again, not even after
+        # PULSE is updated and could read it perfectly well. While that marker
+        # is set, every sync starts from just before it. The records in
+        # between arrive again and write nothing: _write recognises a row that
+        # already says exactly this, so they cost a comparison each and are not
+        # counted as received.
+        resume_from = self._unreadable_from()
+        at = cursor if resume_from <= 0 else min(cursor, resume_from - 1)
+        lowest_unreadable = 0
 
         try:
             token = self.access_token()
@@ -346,25 +404,67 @@ class AccountService:
 
             # --- receive ------------------------------------------------
             for _ in range(ROUNDS):
-                answer = client.pull(token, since=cursor)
+                answer = client.pull(token, since=at)
                 records = answer.get("records") or []
                 if not records:
                     break
                 result: ApplyResult = self._sync.apply(records)
                 received += result.applied
                 removed += result.deleted
-                skipped.extend(result.skipped)
+                unreadable += result.unreadable
+                deferred.extend(result.deferred)
+                # A record waiting on a reference has not finished yet: its
+                # fate is settled by the retry below, so it is not reported
+                # from here.
+                waiting_now = {
+                    (r.get("kind"), r.get("uuid") or "") for r in result.deferred
+                }
+                skipped.extend(
+                    entry for entry in result.skipped
+                    if (entry[0], entry[1]) not in waiting_now
+                )
+
+                if result.lowest_unreadable and (
+                    lowest_unreadable == 0
+                    or result.lowest_unreadable < lowest_unreadable
+                ):
+                    lowest_unreadable = result.lowest_unreadable
 
                 highest = max(
-                    (int(r.get("revision") or 0) for r in records), default=cursor
+                    (int(r.get("revision") or 0) for r in records), default=at
                 )
-                if highest <= cursor:
+                if highest <= at:
                     # Nothing moved forward; another round would ask for the
                     # same page again.
                     break
-                cursor = highest
+                at = highest
+                cursor = max(cursor, highest)
                 if not answer.get("more"):
                     break
+
+            # Records that were only waiting on a reference get one more go,
+            # now that every page has been pulled and the reference they were
+            # waiting for has had its chance to arrive. Without this they
+            # would sit behind the cursor, which has moved on, and never be
+            # sent again - a record lost without anyone being told.
+            if deferred:
+                again = self._sync.apply(deferred)
+                received += again.applied
+                removed += again.deleted
+                unreadable += again.unreadable
+                # Whatever is still skipped after the second pass genuinely is
+                # waiting - its reference is not on the server either - and
+                # that is what the student is told.
+                skipped.extend(again.skipped)
+                if again.lowest_unreadable and (
+                    lowest_unreadable == 0
+                    or again.lowest_unreadable < lowest_unreadable
+                ):
+                    lowest_unreadable = again.lowest_unreadable
+
+            # Either there is still something back there to come back for, or
+            # this version has caught up and the marker is cleared.
+            self._remember_unreadable_from(lowest_unreadable)
 
             self._sync.note_sync(cursor)
 
@@ -383,5 +483,6 @@ class AccountService:
             rejected=rejected,
             still_waiting=self._sync.pending_count(),
             skipped=skipped,
+            unreadable=unreadable,
             revision=cursor,
         )

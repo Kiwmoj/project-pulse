@@ -340,3 +340,240 @@ class TestSchemaAgreement:
         """The window position belongs to the computer, not the student."""
         assert "user_settings" not in {spec.table for spec in SYNC_TABLES}
         assert "setting" not in SYNCED_KINDS
+
+
+def arriving(kind: str, uuid: str, revision: int, **payload) -> dict:
+    """One record as the server would send it."""
+    return {
+        "kind": kind,
+        "uuid": uuid,
+        "revision": revision,
+        "updated_at": "2026-12-01T09:00:00.000",
+        "payload": payload,
+    }
+
+
+def an_activity(uuid: str, revision: int = 1, **over) -> dict:
+    fields = {
+        "title": "Morning run",
+        "activity_type": "run",
+        "occurred_on": "2026-12-01",
+        "duration_minutes": 30,
+        "intensity": "moderate",
+        "created_at": "2026-12-01T09:00:00",
+    }
+    fields.update(over)
+    return arriving("activity", uuid, revision, **fields)
+
+
+class TestRecordsThisVersionCannotRead:
+    """A record from a *newer* PULSE must not be stored.
+
+    SQLite is more permissive than the models: ``activities.activity_type`` is
+    plain TEXT with no CHECK constraint, while ``Activity`` restricts it to the
+    types this version knows. Storing an unknown one works, and then every
+    screen that reads activities raises. So it is refused at the boundary and
+    left on the server, where a later version of PULSE will read it.
+    """
+
+    def test_an_unknown_activity_type_is_not_stored(self, home):
+        data, service = home
+        result = service.apply([an_activity("a-new", activity_type="swim")])
+
+        assert result.applied == 0
+        assert data.db.query_one("SELECT COUNT(*) AS n FROM activities")["n"] == 0
+
+    def test_the_student_is_told_which_field_was_not_understood(self, home):
+        _, service = home
+        result = service.apply([an_activity("a-new", activity_type="swim")])
+
+        assert len(result.skipped) == 1
+        kind, uuid, why = result.skipped[0]
+        assert (kind, uuid) == ("activity", "a-new")
+        assert "activity type" in why
+        assert "newer version" in why
+
+    def test_the_page_still_reads_after_one_arrives(self, home):
+        """The whole point. Before the check this raised on every screen."""
+        data, service = home
+        service.apply([an_activity("a-new", activity_type="swim")])
+
+        assert data.activities.list_recent(limit=10) == []
+
+    def test_the_rest_of_the_batch_still_arrives(self, home):
+        """One record from the future must not cost the student the others."""
+        data, service = home
+        result = service.apply(
+            [
+                an_activity("a-1", revision=1, title="Fine one"),
+                an_activity("a-2", revision=2, activity_type="swim"),
+                an_activity("a-3", revision=3, title="Fine two"),
+            ]
+        )
+
+        assert result.applied == 2
+        titles = {a.title for a in data.activities.list_recent(limit=10)}
+        assert titles == {"Fine one", "Fine two"}
+
+    def test_an_unreadable_update_leaves_the_readable_row_alone(self, home):
+        """An edit that would spoil a row already here is refused, not applied."""
+        data, service = home
+        service.apply([an_activity("a-1", title="Morning run")])
+        assert data.activities.list_recent(limit=5)[0].title == "Morning run"
+
+        result = service.apply(
+            [an_activity("a-1", revision=2, title="Pool", activity_type="swim")]
+        )
+
+        assert result.unreadable == 1
+        still = data.activities.list_recent(limit=5)
+        assert len(still) == 1
+        assert still[0].title == "Morning run"
+
+    def test_a_record_the_columns_refuse_is_skipped_not_fatal(self, home):
+        """journal_tag has no model, so the database is the only guard.
+
+        A failed statement in SQLite rolls back that statement and leaves the
+        transaction open, so the rest of the batch still applies.
+        """
+        data, service = home
+        entry = arriving(
+            "journal_entry",
+            "e-1",
+            1,
+            title="Day one",
+            body="ok",
+            mood=3,
+            entry_date="2026-12-01",
+            created_at="2026-12-01T09:00:00",
+        )
+        service.apply([entry])
+
+        result = service.apply(
+            [arriving("journal_tag", "t-1", 2, entry_id="e-1", tag=None)]
+        )
+
+        assert result.applied == 0
+        assert result.unreadable == 1
+        assert data.db.query_one("SELECT COUNT(*) AS n FROM journal_entries")["n"] == 1
+
+    def test_an_unknown_kind_counts_as_unreadable(self, home):
+        _, service = home
+        result = service.apply([{"kind": "hydration", "uuid": "h-1", "payload": {}}])
+
+        assert result.unreadable == 1
+        assert result.waiting == 0
+
+    def test_waiting_and_unreadable_are_described_apart(self, home):
+        """They mean opposite things: one arrives later, one never will."""
+        data, service = home
+        ids = seed_linked_records(data.db)
+        del ids
+        result = service.apply(
+            [
+                an_activity("a-2", revision=1, activity_type="swim"),
+                arriving(
+                    "exercise_set",
+                    "s-1",
+                    2,
+                    activity_id="nobody",
+                    exercise_id=None,
+                    exercise_name="Back squat",
+                    position=1,
+                    set_number=1,
+                    reps=5,
+                    weight_kg=60,
+                ),
+            ]
+        )
+
+        assert result.unreadable == 1
+        assert result.waiting == 1
+        assert "1 waiting on other records" in result.describe()
+        assert "1 this version of PULSE cannot read" in result.describe()
+
+    def test_a_valid_record_is_not_turned_away(self, home):
+        """The guard must not become a wall. The ordinary case still lands."""
+        data, service = home
+        result = service.apply([an_activity("a-1")])
+
+        assert result.applied == 1
+        assert result.skipped == []
+        assert data.activities.list_recent(limit=5)[0].title == "Morning run"
+
+    def test_every_syncing_table_names_the_model_that_reads_it(self):
+        """Or the guard silently does nothing for that kind."""
+        without = {spec.kind for spec in SYNC_TABLES if spec.model is None}
+        assert without == {"journal_tag"}, (
+            "every kind but journal_tag, which has no model, must name one"
+        )
+
+
+class TestWaitingRecordsComeBack:
+    """A record skipped for a missing reference must be tried again.
+
+    The server sends in revision order, and a reference can carry a *higher*
+    revision than the record pointing at it - an activity edited after the set
+    that belongs to it. The reference then lands a page later, and the cursor
+    has to move on past the first page regardless or the pull asks for it
+    forever. So the skipped record has to be retried, or it sits behind the
+    cursor and is never sent again.
+    """
+
+    def test_apply_hands_back_the_records_that_are_only_waiting(self, home):
+        _, service = home
+        result = service.apply(
+            [
+                arriving(
+                    "exercise_set",
+                    "s-1",
+                    5,
+                    activity_id="a-later",
+                    exercise_id=None,
+                    exercise_name="Back squat",
+                    position=1,
+                    set_number=1,
+                    reps=5,
+                    weight_kg=60,
+                )
+            ]
+        )
+
+        assert result.waiting == 1
+        assert [r["uuid"] for r in result.deferred] == ["s-1"]
+
+    def test_an_unreadable_record_is_not_handed_back(self, home):
+        """It will never read, so retrying it would only repeat the failure."""
+        _, service = home
+        result = service.apply([an_activity("a-new", activity_type="swim")])
+
+        assert result.deferred == []
+
+    def test_the_set_lands_once_its_activity_has_arrived(self, home):
+        data, service = home
+        waiting = service.apply(
+            [
+                arriving(
+                    "exercise_set",
+                    "s-1",
+                    5,
+                    activity_id="a-later",
+                    exercise_id=None,
+                    exercise_name="Back squat",
+                    position=1,
+                    set_number=1,
+                    reps=5,
+                    weight_kg=60,
+                )
+            ]
+        )
+        service.apply([an_activity("a-later", revision=600, title="Leg day")])
+
+        again = service.apply(waiting.deferred)
+
+        assert again.applied == 1
+        stored = data.db.query_one(
+            "SELECT activity_id FROM exercise_sets WHERE sync_uuid = 's-1'"
+        )
+        activity = data.db.query_one("SELECT id FROM activities WHERE sync_uuid = 'a-later'")
+        assert stored["activity_id"] == activity["id"]

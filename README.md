@@ -928,25 +928,28 @@ Stated plainly, because a build that hides these is not finished:
   laptop, including the timer that drives them, but no email has been sent
   through a real provider and no guardian has clicked a consent link in a real
   inbox.
-* **A record from a newer Pulse could stop a page drawing.** The schema
+* **A record from a newer Pulse is left on the server, not shown.** The schema
   constrains `intensity` to three values but does not constrain
   `activity_type`, so SQLite accepts any string there while the model refuses
-  to read one it does not recognise. Nothing reachable today writes such a
-  row - the repositories all go through the model - but syncing does write
-  rows straight from a payload, so the first time a newer Pulse adds an
-  activity type and syncs to an older one, the older one would store it and
-  then raise on the Activity page. The fix belongs at the sync boundary,
-  where an unreadable record should be reported as skipped rather than
-  stored; it is not written yet.
+  to read one it does not recognise. Syncing writes rows straight from a
+  payload, so a newer Pulse adding an activity type would once have put a row
+  in the table that no screen could draw. Arriving records are now checked
+  against the model that reads them before anything is stored, and one that
+  does not pass is left on the server and reported - "1 record was left on the
+  server because this version of PULSE cannot read it yet." That is the honest
+  outcome rather than the crash, but it is still a record the student cannot
+  see here until Pulse is updated, and the column itself is still unconstrained.
 * **Syncing resolves conflicts by taking the later edit.** The value that lost
   is kept on the server in `sync_conflicts` rather than discarded, but no
   screen shows it to the student yet: they would have to ask whoever runs the
   server. Two computers editing the same record, offline, is therefore quiet
   rather than silent.
 * **A record whose parent has not arrived waits.** Pulling a logged set before
-  its activity leaves the set unapplied and reported, and it lands on the next
-  sync. Correct, and occasionally means a sync says "1 waiting on other
-  records" for a round.
+  its activity leaves the set unapplied rather than attached to whatever row
+  holds that id locally. Records skipped this way are retried once every page
+  has been pulled, so a parent that arrives on a later page still brings its
+  children in during the same sync; only one whose parent is not on the server
+  at all is reported as waiting, and it lands when the parent does.
 * **Refresh tokens are stored in the local database in plain text.** Anyone
   who can read the database file can use the account until the token is
   revoked. That is the same boundary as the records already in that file, so

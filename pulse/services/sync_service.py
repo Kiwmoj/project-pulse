@@ -10,7 +10,14 @@ doing something partial:
   same cursor.
 * A record whose references have not arrived yet is skipped and reported, never
   attached to whatever row happens to hold that id locally.
-* The cursor only moves past records that actually applied.
+* A record this version cannot read back is skipped and reported, never stored.
+  SQLite would accept it - the models are stricter than the columns are - and a
+  stored row that no screen can load is worse than one that never arrived.
+* The cursor does move past a record that was skipped - it has to, or the
+  pull would ask for the same page forever - so nothing is left behind it
+  without a way back. A record waiting on a reference is retried once the
+  whole pull is done, and the earliest revision this version could not read is
+  remembered, so a later version picks those up without being asked.
 
 References travel as uuids and are translated here. See
 :mod:`pulse.data.sync_schema` for why.
@@ -23,7 +30,9 @@ import uuid as uuid_module
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from pulse.core.errors import PulseError
+from pydantic import ValidationError
+
+from pulse.core.errors import DatabaseError
 from pulse.core.logging_setup import get_logger
 from pulse.data.context import DataContext
 from pulse.data.sync_schema import APPLY_ORDER, BY_KIND, SYNC_TABLES, SyncTable
@@ -60,11 +69,47 @@ class ApplyResult:
     applied: int = 0
     deleted: int = 0
     skipped: list[tuple[str, str, str]] = field(default_factory=list)
+    unreadable: int = 0
+    """How many of :attr:`skipped` this version could not read at all.
+
+    Kept apart from the rest because the two mean opposite things to the
+    student. A record waiting on another one arrives by itself on a later
+    sync; a record this version cannot read never will, and saying "waiting"
+    about it would be a promise PULSE cannot keep.
+    """
+
+    deferred: list[dict[str, Any]] = field(default_factory=list)
+    """The arriving records skipped only because a reference had not come yet.
+
+    Handed back whole, not as a summary, because the caller has to be able to
+    try them again. The server sends records in revision order and a record's
+    reference can carry a *higher* revision than the record itself - an
+    activity edited after the set that points at it - so the reference can
+    land a page later. The cursor has to move on past the page regardless, or
+    the pull would ask for the same page forever and never reach the one with
+    the reference in it. Without a retry the skipped record would then sit
+    behind the cursor and never be sent again: a record lost in silence, which
+    is the one thing a sync must never do.
+    """
+
+    lowest_unreadable: int = 0
+    """The earliest revision this version could not read, or 0 for none.
+
+    Remembered so a later sync can start from just before it. Otherwise the
+    cursor moves past an unreadable record and it is never offered again, not
+    even after PULSE is updated and could read it perfectly well.
+    """
+
     highest_revision: int = 0
 
     @property
     def total(self) -> int:
         return self.applied + self.deleted
+
+    @property
+    def waiting(self) -> int:
+        """Skipped records that a later sync will pick up by itself."""
+        return len(self.skipped) - self.unreadable
 
     def describe(self) -> str:
         bits = []
@@ -72,8 +117,12 @@ class ApplyResult:
             bits.append(f"{self.applied} record{'s' if self.applied != 1 else ''} updated")
         if self.deleted:
             bits.append(f"{self.deleted} removed")
-        if self.skipped:
-            bits.append(f"{len(self.skipped)} waiting on other records")
+        if self.waiting:
+            bits.append(f"{self.waiting} waiting on other records")
+        if self.unreadable:
+            bits.append(
+                f"{self.unreadable} this version of PULSE cannot read"
+            )
         return ", ".join(bits) if bits else "nothing new"
 
 
@@ -116,6 +165,30 @@ class SyncAccount:
         if self.guardian_consent_required and not self.guardian_consent_given:
             return "a parent or guardian to approve the account"
         return ""
+
+
+def _say_why(error: ValidationError) -> str:
+    """Turn a model's complaint into a line a student can act on.
+
+    Pydantic's own wording ("Input should be 'walk', 'run', ...") names every
+    value this version accepts, which is a list of the wrong thing: the student
+    cannot choose a different one, because the record was written somewhere
+    else. What they need to know is which field PULSE did not understand.
+    """
+    problems = error.errors()
+    if not problems:
+        return "this version of PULSE cannot read it"
+
+    first = problems[0]
+    field_name = ".".join(str(part) for part in first.get("loc", ())) or "a field"
+    readable = field_name.replace("_", " ")
+
+    if first.get("type") == "literal_error":
+        value = first.get("input")
+        return (
+            f"its {readable} ({value!r}) comes from a newer version of PULSE"
+        )
+    return f"this version of PULSE cannot read its {readable}"
 
 
 class SyncService:
@@ -398,10 +471,23 @@ class SyncService:
         return [r["name"] for r in self._db.query_all(f"PRAGMA table_info({table})")]
 
     def apply(self, records: list[dict[str, Any]]) -> ApplyResult:
-        """Write a pulled batch. All of it, or none of it."""
-        applied = deleted = 0
+        """Write a pulled batch inside one transaction.
+
+        A record can be skipped - because a reference has not arrived, or
+        because this version cannot read it - and the rest still applies. What
+        is all-or-nothing is the *transaction*: a sync that dies halfway leaves
+        the database exactly as it was.
+        """
+        applied = deleted = unreadable = 0
         skipped: list[tuple[str, str, str]] = []
+        deferred: list[dict[str, Any]] = []
         highest = 0
+        earliest_unreadable = 0
+
+        def note_unreadable(at: int) -> None:
+            nonlocal earliest_unreadable
+            if at > 0 and (earliest_unreadable == 0 or at < earliest_unreadable):
+                earliest_unreadable = at
 
         ordered = sorted(
             (r for r in records if r.get("kind") in BY_KIND),
@@ -410,6 +496,14 @@ class SyncService:
         unknown = {r.get("kind") for r in records} - set(BY_KIND)
         for kind in sorted(k for k in unknown if k):
             skipped.append((str(kind), "", "this version of PULSE does not know that record"))
+            unreadable += 1
+            note_unreadable(
+                min(
+                    (int(r.get("revision") or 0) for r in records
+                     if r.get("kind") == kind and r.get("revision")),
+                    default=0,
+                )
+            )
 
         with self._db.transaction():
             for record in ordered:
@@ -442,6 +536,8 @@ class SyncService:
                 payload = record.get("payload")
                 if not isinstance(payload, dict):
                     skipped.append((kind, record_uuid, "the payload was not a record"))
+                    unreadable += 1
+                    note_unreadable(revision)
                     continue
 
                 translated, missing = self._translate(spec, payload)
@@ -451,16 +547,61 @@ class SyncService:
                     skipped.append(
                         (kind, record_uuid, f"waiting for its {', '.join(missing)}")
                     )
+                    deferred.append(record)
                     continue
 
-                if self._write(
-                    spec, record_uuid, translated, record.get("updated_at") or ""
-                ):
+                existing = self._db.query_one(
+                    f"SELECT * FROM {spec.table} WHERE sync_uuid = ?", (record_uuid,)
+                )
+                complaint = self._unreadable(spec, existing, translated)
+                if complaint:
+                    # A newer PULSE knows a value this one does not. Storing it
+                    # would put a row in the table that no screen can load, so
+                    # it is left on the server, where a later version will read
+                    # it, and the student is told rather than left guessing.
+                    logger.info(
+                        "Not storing %s %s: %s", kind, record_uuid, complaint
+                    )
+                    skipped.append((kind, record_uuid, complaint))
+                    unreadable += 1
+                    note_unreadable(revision)
+                    continue
+
+                try:
+                    changed = self._write(
+                        spec,
+                        existing,
+                        record_uuid,
+                        translated,
+                        record.get("updated_at") or "",
+                    )
+                except DatabaseError as error:
+                    # The columns refused it even though the model did not: a
+                    # missing NOT NULL, say. SQLite rolls back the statement
+                    # and leaves the transaction alone, so the rest of the
+                    # batch still applies.
+                    logger.warning(
+                        "The database refused %s %s: %s", kind, record_uuid, error
+                    )
+                    skipped.append(
+                        (kind, record_uuid, "this computer could not store it")
+                    )
+                    unreadable += 1
+                    note_unreadable(revision)
+                    continue
+
+                if changed:
                     applied += 1
                 highest = max(highest, revision)
 
         return ApplyResult(
-            applied=applied, deleted=deleted, skipped=skipped, highest_revision=highest
+            applied=applied,
+            deleted=deleted,
+            skipped=skipped,
+            unreadable=unreadable,
+            deferred=deferred,
+            lowest_unreadable=earliest_unreadable,
+            highest_revision=highest,
         )
 
     def _translate(
@@ -486,13 +627,45 @@ class SyncService:
                 out[column] = value
         return out, missing
 
+    def _unreadable(
+        self, spec: SyncTable, existing: Any, values: dict[str, Any]
+    ) -> str:
+        """Why this version could not read the record back, or "" if it can.
+
+        The columns are more permissive than the models: ``activity_type`` is
+        plain TEXT, while :class:`~pulse.data.models.Activity` restricts it to
+        the types this version knows. So a record from a newer PULSE stores
+        without complaint and then raises on every screen that reads it.
+
+        The row is checked here, as it *would be* stored - the arriving values
+        laid over the row already there, so an update is judged on the result
+        and not on the handful of columns that happened to change.
+        """
+        if spec.model is None:
+            return ""
+
+        candidate: dict[str, Any] = dict(existing) if existing is not None else {}
+        candidate.update(values)
+        candidate.pop("sync_uuid", None)
+        candidate.pop("sync_updated_at", None)
+
+        try:
+            spec.model.from_row(candidate)
+        except ValidationError as error:
+            return _say_why(error)
+        except (ValueError, TypeError) as error:  # a validator raising directly
+            return f"this version of PULSE cannot read it ({error})"
+        return ""
+
     def _write(
-        self, spec: SyncTable, record_uuid: str, values: dict[str, Any], changed_at: str
+        self,
+        spec: SyncTable,
+        existing: Any,
+        record_uuid: str,
+        values: dict[str, Any],
+        changed_at: str,
     ) -> bool:
         """Apply one record. Returns whether anything actually changed."""
-        existing = self._db.query_one(
-            f"SELECT * FROM {spec.table} WHERE sync_uuid = ?", (record_uuid,)
-        )
         stamped = dict(values)
         stamped["sync_updated_at"] = changed_at or None
 

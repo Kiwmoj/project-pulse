@@ -38,6 +38,12 @@ class SettingKeys:
     #: choice. Once they have, PULSE stops asking: an application that offers
     #: the same thing every launch is one that has not listened.
     ACCOUNT_OFFERED: Final[str] = "account.offered"
+    #: The earliest server revision this version of PULSE could not read, or 0.
+    #: Syncing starts from just before it while it is set, so updating PULSE
+    #: brings those records in without the student having to do anything. Kept
+    #: in the per-computer settings on purpose: whether a record can be read is
+    #: a fact about the version installed here, not about the account.
+    SYNC_UNREADABLE_FROM: Final[str] = "sync.unreadable_from"
 
 
 DEFAULTS: Final[dict[str, Any]] = {
@@ -154,6 +160,14 @@ class SettingsService:
 
     def set_account_offered(self, offered: bool = True) -> None:
         self._repo.set(SettingKeys.ACCOUNT_OFFERED, bool(offered))
+
+    def unreadable_from(self) -> int:
+        """The earliest revision this version could not read, or 0 for none."""
+        return self._repo.get_int(SettingKeys.SYNC_UNREADABLE_FROM, 0)
+
+    def set_unreadable_from(self, revision: int) -> None:
+        """Remember, or with 0 forget, where to start pulling again."""
+        self._repo.set(SettingKeys.SYNC_UNREADABLE_FROM, int(revision))
 
     def install_id(self) -> str:
         return self._repo.get_str(SettingKeys.REPORTING_INSTALL_ID, "")

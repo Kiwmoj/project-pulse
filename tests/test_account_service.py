@@ -13,6 +13,7 @@ import pytest
 from pulse.data.context import DataContext
 from pulse.services.account_service import AccountService
 from pulse.services.remote import NotSignedIn, RemoteError
+from pulse.services.settings_service import SettingsService
 from pulse.services.sync_service import SyncService
 
 
@@ -27,6 +28,8 @@ class FakeRemote:
         self.fail_with: Exception | None = None
         self.refresh_count = 0
         self.logged_out: list[str] = []
+        self.page_size: int | None = None
+        """Records per pull. ``None`` sends everything in one page."""
 
     # -- helpers the service calls -------------------------------------
     def _maybe_fail(self) -> None:
@@ -100,11 +103,20 @@ class FakeRemote:
             (r for r in self.rows.values() if r["revision"] > since),
             key=lambda r: r["revision"],
         )
+        more = False
+        if self.page_size is not None and len(records) > self.page_size:
+            records = records[: self.page_size]
+            more = True
         return {
             "revision": records[-1]["revision"] if records else since,
             "records": records,
-            "more": False,
+            "more": more,
         }
+
+    def hold(self, record: dict) -> None:
+        """Put a record on the server at the revision the test chooses."""
+        self.rows[(record["kind"], record["uuid"])] = record
+        self.revision = max(self.revision, record["revision"])
 
 
 @pytest.fixture
@@ -409,3 +421,279 @@ class TestTwoComputers:
         report = school.sync_now()
         assert report.removed == 1
         assert school_data.db.query_one("SELECT COUNT(*) AS n FROM exercises")["n"] == 0
+
+
+class TestRecordsLeftOnTheServer:
+    """What a sync says when it could not take everything.
+
+    Two different things can stop a record arriving, and the student is owed a
+    different answer for each: one that is waiting on another record arrives by
+    itself, and one this version cannot read never will.
+    """
+
+    def _activity(self, uuid: str, revision: int, **over) -> dict:
+        payload = {
+            "title": "Morning run",
+            "activity_type": "run",
+            "occurred_on": "2026-12-01",
+            "duration_minutes": 30,
+            "intensity": "moderate",
+            "created_at": "2026-12-01T09:00:00",
+        }
+        payload.update(over)
+        return {
+            "kind": "activity",
+            "uuid": uuid,
+            "revision": revision,
+            "updated_at": "2026-12-01T09:00:00.000",
+            "deleted": False,
+            "payload": payload,
+        }
+
+    def _set(self, uuid: str, revision: int, activity_uuid: str) -> dict:
+        return {
+            "kind": "exercise_set",
+            "uuid": uuid,
+            "revision": revision,
+            "updated_at": "2026-12-01T09:00:00.000",
+            "deleted": False,
+            "payload": {
+                "activity_id": activity_uuid,
+                "exercise_id": None,
+                "exercise_name": "Back squat",
+                "position": 1,
+                "set_number": 1,
+                "reps": 5,
+                "weight_kg": 60,
+            },
+        }
+
+    def test_a_record_from_a_newer_pulse_is_not_stored_and_is_said_out_loud(
+        self, service
+    ):
+        accounts, remote, context = signed_in(service)
+        remote.hold(self._activity("a-new", 1, activity_type="swim"))
+
+        report = accounts.sync_now()
+
+        assert context.db.query_one("SELECT COUNT(*) AS n FROM activities")["n"] == 0
+        assert report.unreadable == 1
+        assert "left on the server" in report.describe()
+        assert "Updating PULSE" in report.describe()
+
+    def test_an_up_to_date_sync_that_left_something_behind_does_not_claim_otherwise(
+        self, service
+    ):
+        """"Already up to date." would be a lie with a record still over there."""
+        accounts, remote, _ = signed_in(service)
+        remote.hold(self._activity("a-new", 1, activity_type="swim"))
+
+        report = accounts.sync_now()
+
+        assert report.describe() != "Already up to date."
+
+    def test_a_set_whose_activity_is_on_a_later_page_still_arrives(self, service):
+        """The cursor has to move past the page, so the set must be retried.
+
+        The server sends in revision order. An activity edited *after* the set
+        that belongs to it carries a higher revision, so it lands on a later
+        page; the set is skipped when its own page is applied. The cursor moves
+        on - it has to, or the pull asks for the same page forever - which
+        leaves the set behind it, never to be sent again.
+        """
+        accounts, remote, context = signed_in(service)
+        remote.hold(self._set("s-1", 5, "a-later"))
+        remote.hold(self._activity("a-later", 600, title="Leg day"))
+        remote.page_size = 1  # one record per page, so they cannot share one
+
+        report = accounts.sync_now()
+
+        activity = context.db.query_one(
+            "SELECT id FROM activities WHERE sync_uuid = 'a-later'"
+        )
+        stored = context.db.query_one(
+            "SELECT activity_id FROM exercise_sets WHERE sync_uuid = 's-1'"
+        )
+        assert activity is not None, "the activity should have arrived"
+        assert stored is not None, "the set was lost behind the cursor"
+        assert stored["activity_id"] == activity["id"]
+        assert report.received == 2
+
+    def test_a_record_still_waiting_after_the_retry_is_reported_as_waiting(
+        self, service
+    ):
+        """Its reference is not on the server at all, so it genuinely waits."""
+        accounts, remote, _ = signed_in(service)
+        remote.hold(self._set("s-1", 5, "never-sent"))
+
+        report = accounts.sync_now()
+
+        assert report.unreadable == 0
+        assert [(k, u) for k, u, _ in report.skipped] == [("exercise_set", "s-1")]
+
+    def test_a_record_that_arrived_on_the_retry_is_not_reported_as_waiting(
+        self, service
+    ):
+        """It is here. Saying it is still waiting would send them looking."""
+        accounts, remote, _ = signed_in(service)
+        remote.hold(self._set("s-1", 5, "a-later"))
+        remote.hold(self._activity("a-later", 600, title="Leg day"))
+        remote.page_size = 1
+
+        report = accounts.sync_now()
+
+        assert report.skipped == []
+
+
+class TestComingBackForThemAfterAnUpdate:
+    """A record left behind has to be offered again, or it is lost in practice.
+
+    The cursor moves past an unreadable record - it has to, or the pull would
+    ask for the same page forever. So the earliest revision that could not be
+    read is remembered, and every later sync starts from just before it. Once
+    PULSE understands the record, the next sync brings it in with nobody having
+    to do anything.
+    """
+
+    def _swim(self, revision: int) -> dict:
+        return {
+            "kind": "activity",
+            "uuid": "a-new",
+            "revision": revision,
+            "updated_at": "2026-12-01T09:00:00.000",
+            "deleted": False,
+            "payload": {
+                "title": "Pool session",
+                "activity_type": "swim",
+                "occurred_on": "2026-12-01",
+                "duration_minutes": 30,
+                "intensity": "moderate",
+                "created_at": "2026-12-01T09:00:00",
+            },
+        }
+
+    def _accounts(self, context: DataContext, remote: FakeRemote):
+        prefs = SettingsService(context)
+        accounts = AccountService(
+            SyncService(context),
+            client_factory=lambda url: remote,
+            device_label="Test computer",
+            settings=prefs,
+        )
+        accounts.sign_in(
+            server_url="http://pulse.test",
+            email="sam@school.test",
+            password="a pass phrase",
+        )
+        return accounts, prefs
+
+    def test_where_to_resume_from_is_remembered(self, context: DataContext):
+        remote = FakeRemote()
+        accounts, prefs = self._accounts(context, remote)
+        remote.hold(self._swim(7))
+
+        accounts.sync_now()
+
+        assert prefs.unreadable_from() == 7
+
+    def test_it_arrives_once_this_version_can_read_it(self, context: DataContext):
+        """The whole point of remembering: no second sign-in, no reset."""
+        remote = FakeRemote()
+        accounts, _ = self._accounts(context, remote)
+        remote.hold(self._swim(7))
+        accounts.sync_now()
+        assert context.db.query_one("SELECT COUNT(*) AS n FROM activities")["n"] == 0
+
+        # PULSE is updated: the same record now reads. Standing in for a new
+        # activity type, the server corrects it to one this version knows.
+        remote.rows[("activity", "a-new")]["payload"]["activity_type"] = "sport"
+
+        report = accounts.sync_now()
+
+        stored = context.db.query_one("SELECT title FROM activities")
+        assert stored is not None, "the record should have come back"
+        assert stored["title"] == "Pool session"
+        assert report.received == 1
+
+    def test_the_marker_is_cleared_once_nothing_is_left_behind(
+        self, context: DataContext
+    ):
+        remote = FakeRemote()
+        accounts, prefs = self._accounts(context, remote)
+        remote.hold(self._swim(7))
+        accounts.sync_now()
+        assert prefs.unreadable_from() == 7
+
+        remote.rows[("activity", "a-new")]["payload"]["activity_type"] = "sport"
+        accounts.sync_now()
+
+        assert prefs.unreadable_from() == 0
+
+    def test_records_pulled_again_are_not_counted_twice(self, context: DataContext):
+        """Re-asking must not make the status line invent arrivals."""
+        remote = FakeRemote()
+        accounts, _ = self._accounts(context, remote)
+        remote.hold(
+            {
+                "kind": "activity",
+                "uuid": "a-fine",
+                "revision": 3,
+                "updated_at": "2026-12-01T09:00:00.000",
+                "deleted": False,
+                "payload": {
+                    "title": "Morning run",
+                    "activity_type": "run",
+                    "occurred_on": "2026-12-01",
+                    "duration_minutes": 30,
+                    "intensity": "moderate",
+                    "created_at": "2026-12-01T09:00:00",
+                },
+            }
+        )
+        remote.hold(self._swim(7))
+        first = accounts.sync_now()
+        assert first.received == 1
+
+        second = accounts.sync_now()
+
+        assert second.received == 0, "the run was already here"
+        assert context.db.query_one("SELECT COUNT(*) AS n FROM activities")["n"] == 1
+
+    def test_a_sync_without_the_settings_still_works(self, context: DataContext):
+        """The marker is a convenience; losing it must not break syncing."""
+        remote = FakeRemote()
+        accounts = AccountService(
+            SyncService(context),
+            client_factory=lambda url: remote,
+            device_label="Test computer",
+        )
+        accounts.sign_in(
+            server_url="http://pulse.test",
+            email="sam@school.test",
+            password="a pass phrase",
+        )
+        remote.hold(self._swim(7))
+
+        report = accounts.sync_now()
+
+        assert report.unreadable == 1
+
+    def test_it_is_reported_again_on_the_next_sync(self, context: DataContext):
+        """So a quiet background pass cannot swallow the only mention of it.
+
+        The background timer usually syncs before the student presses the
+        button, and it says nothing on purpose. If the record were mentioned
+        once and then left behind the cursor, the only place it would ever
+        appear is the log file. Because every sync resumes from in front of it,
+        the message is there whenever they do look.
+        """
+        remote = FakeRemote()
+        accounts, _ = self._accounts(context, remote)
+        remote.hold(self._swim(7))
+        quiet = accounts.sync_now()
+        assert quiet.unreadable == 1
+
+        later = accounts.sync_now()
+
+        assert later.unreadable == 1
+        assert "left on the server" in later.describe()

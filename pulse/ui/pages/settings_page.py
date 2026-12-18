@@ -576,8 +576,8 @@ class SettingsPage(BasePage):
     def _synced(self, report: SyncReport) -> None:
         self._sync_button.setEnabled(True)
         _say(self._sync_status, report.describe())
-        if report.skipped:
-            logger.info("Sync left %d records waiting on others", len(report.skipped))
+        for kind, record_uuid, why in report.skipped:
+            logger.info("Sync skipped %s %s: %s", kind, record_uuid, why)
         self._refresh_account()
 
     def _sync_failed(self, error: Exception) -> None:

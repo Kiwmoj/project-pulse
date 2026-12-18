@@ -125,6 +125,6 @@ class Services:
             reports=ReportService(data),
             backups=BackupService(data),
             sync=sync,
-            accounts=AccountService(sync, device_label=device_label()),
+            accounts=AccountService(sync, device_label=device_label(), settings=prefs),
             telemetry=TelemetryService(data, prefs),
         )
