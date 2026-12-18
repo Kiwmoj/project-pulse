@@ -1,18 +1,29 @@
 """Signing in to a PULSE server, or creating an account on one.
 
-Two things this form is careful about.
+Laid out the way sign-in screens have settled: one centred card, the mark at
+the top, a large plain heading, the fields under it, and the quiet actions as
+text beside the one button that submits. It is a familiar shape because the
+shape is good - there is exactly one thing to do and it is obvious which.
 
-The first is that an account is optional and the student should be able to
-tell. PULSE works with no account at all; what an account buys is finding your
-records on a second computer. The form says that rather than implying a
-sign-in is the way in.
+Familiar, but **not** anybody else's. The mark is PULSE's and so are the
+colours. A sign-in screen dressed as Google's, asking for a password, is the
+precise shape of a phishing page, and the people most likely to be caught by
+one are the people this application is for.
 
-The second is age. Most people using PULSE are at school, so the form asks the
+Three things it is careful about beyond looks.
+
+An account is optional, and the screen says so. "Continue without an account"
+is on it, under a rule, with a line explaining that nothing is lost by taking
+it - because nothing is.
+
+Age. Most people using PULSE are at school, so creating an account asks the
 year they were born, and if that puts them under the server's consent age it
-asks for a parent or guardian's address and says plainly what happens next: the
-account is made, and it does nothing until the guardian follows a link. The
-server enforces all of this; the form's job is to stop somebody filling in a
-page and only then being told.
+asks for a guardian's address and says plainly what happens next. The server
+enforces this; the form's job is to stop somebody filling in a page and only
+then being told.
+
+And it admits PULSE provides no server. Somebody runs one. A student who fills
+this in and then discovers there is nowhere to send it has been misled.
 """
 
 from __future__ import annotations
@@ -20,24 +31,35 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLineEdit, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QWidget,
+)
 
 from pulse.core.datetime_utils import today
 from pulse.services.account_service import DEFAULT_SERVER, AccountService
-from pulse.services.remote import RemoteError
 from pulse.ui.dialogs.base import PulseDialog
 from pulse.ui.dialogs.fields import FormField
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import styled_label
-from pulse.ui.widgets.segmented import SegmentedControl
+from pulse.ui.widgets.layout_helpers import hbox, vbox
 from pulse.ui.work import Worker
 
 SIGN_IN = "sign_in"
 CREATE = "create"
+#: Chosen to carry on with no account at all. Only offered at start-up.
+WITHOUT = "without"
+
+#: Taller than the usual control. These three fields are the whole screen.
+FIELD_HEIGHT = 38
 
 
 class AccountDialog(PulseDialog):
-    """Sign in, or create an account, on a PULSE server."""
+    """Sign in, create an account, or carry on without one."""
 
     def __init__(
         self,
@@ -45,18 +67,15 @@ class AccountDialog(PulseDialog):
         accounts: AccountService,
         *,
         mode: str = SIGN_IN,
+        offer_without_account: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(
             theme,
             title="Your PULSE account",
-            subtitle=(
-                "PULSE keeps your records on this computer whether or not you "
-                "have an account. An account keeps a copy on a server as well, "
-                "so you can sign in on another computer and find your work."
-            ),
             submit_text="Sign in",
-            width=460,
+            width=470,
+            show_header=False,
             parent=parent,
         )
         self._accounts = accounts
@@ -64,52 +83,87 @@ class AccountDialog(PulseDialog):
         self._mode = mode
         self._server_facts: dict[str, Any] = {}
         self.outcome: dict[str, Any] = {}
+        #: What the student did. WITHOUT when they declined or closed it.
+        self.choice = WITHOUT
 
-        # ------------------------------------------------------------ mode
-        self._modes = SegmentedControl(
-            [("Sign in", SIGN_IN), ("Create an account", CREATE)],
-            current=mode,
-            parent=self,
+        self._frame.setObjectName("SignInFrame")
+        self._footer.setObjectName("SignInFooter")
+        # Tighter than a form dialog. There are only ever three or six fields
+        # here, and the whole screen fitting without a scrollbar matters more
+        # than the breathing room - a sign-in page you have to scroll is one
+        # where the button you need is the thing hidden.
+        self.body.setSpacing(8)
+
+        # ------------------------------------------------------------ mark
+        mark = QLabel(self)
+        mark.setFixedSize(40, 40)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setPixmap(theme.brand_pixmap(36))
+        crest = hbox(spacing=0)
+        crest.addStretch(1)
+        crest.addWidget(mark)
+        crest.addStretch(1)
+        self.body.addLayout(crest)
+        self.body.addSpacing(4)
+
+        self._heading = styled_label(
+            "Sign in", "SignInHeading", parent=self,
+            alignment=Qt.AlignmentFlag.AlignHCenter,
         )
-        self._modes.changed.connect(self._mode_changed)
-        self.body.addWidget(self._modes)
+        self.body.addWidget(self._heading)
+        self._subheading = styled_label(
+            "", "SignInSubheading", parent=self, wrap=True,
+            alignment=Qt.AlignmentFlag.AlignHCenter,
+        )
+        self.body.addWidget(self._subheading)
+        self.body.addSpacing(10)
 
-        # ---------------------------------------------------------- server
+        # ---------------------------------------------------------- fields
         self._server = QLineEdit(accounts.server_url() or DEFAULT_SERVER, self)
         self._server.setPlaceholderText("https://pulse.example.com")
+        self._server.setMinimumHeight(FIELD_HEIGHT)
         self._server_field = FormField(
-            "Server address",
+            "PULSE server",
             self._server,
-            hint=(
-                "Whoever runs your PULSE server gives you this. It is not a "
-                "website you can browse to."
-            ),
+            hint="PULSE does not run one of these; whoever set yours up does.",
             parent=self,
         )
         self.body.addWidget(self._server_field)
 
-        self._server_note = styled_label("", "FieldHint", parent=self, wrap=True)
+        # Shown only when there is something to say. The server's age rules
+        # are not news - they are enforced at the birth-year field, with an
+        # explanation - so in the ordinary case this stays out of the way and
+        # the hint above keeps saying the thing a student actually needs to
+        # know: that PULSE does not provide a server.
+        self._server_note = styled_label("", "SignInAside", parent=self, wrap=True)
         self._server_note.setVisible(False)
         self.body.addWidget(self._server_note)
 
-        # ------------------------------------------------------------- who
+        # Once this computer knows which server it talks to, the address is
+        # not a question any more - it is a setting, and a setting on a
+        # sign-in screen is clutter in the one place clutter costs most. It
+        # collapses to a line of text with a way back to it.
+        self._server_line = QPushButton("", self)
+        self._server_line.setObjectName("SignInLink")
+        self._server_line.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._server_line.clicked.connect(self._show_server_field)
+        self.body.addWidget(self._server_line, 0, Qt.AlignmentFlag.AlignLeft)
+
         self._email = QLineEdit(self)
         self._email.setPlaceholderText("you@school.example")
-        self.body.addWidget(FormField("Email address", self._email, parent=self))
+        self._email.setMinimumHeight(FIELD_HEIGHT)
+        self.body.addWidget(FormField("Email", self._email, parent=self))
 
         self._password = QLineEdit(self)
         self._password.setEchoMode(QLineEdit.EchoMode.Password)
-        self._password_field = FormField(
-            "Password",
-            self._password,
-            hint="At least 10 characters. A short phrase beats a short word.",
-            parent=self,
-        )
+        self._password.setMinimumHeight(FIELD_HEIGHT)
+        self._password_field = FormField("Password", self._password, parent=self)
         self.body.addWidget(self._password_field)
 
-        # -------------------------------------------------- creating only
+        # ------------------------------------------------- creating only
         self._name = QLineEdit(self)
-        self._name.setPlaceholderText("The name you want to be called")
+        self._name.setPlaceholderText("What you want to be called")
+        self._name.setMinimumHeight(FIELD_HEIGHT)
         self._name_field = FormField("Your name", self._name, parent=self)
         self.body.addWidget(self._name_field)
 
@@ -117,46 +171,108 @@ class AccountDialog(PulseDialog):
         self._birth_year.setRange(today().year - 100, today().year)
         self._birth_year.setValue(today().year - 16)
         self._birth_year.setGroupSeparatorShown(False)
+        self._birth_year.setMinimumHeight(FIELD_HEIGHT)
         self._birth_year.valueChanged.connect(lambda _: self._sync_guardian())
         self._birth_year_field = FormField(
-            "The year you were born",
+            "Year you were born",
             self._birth_year,
-            hint=(
-                "The year only, never the full date. It is asked so the server "
-                "knows whether a parent or guardian has to approve the account."
-            ),
+            hint="The year only, never the full date.",
             parent=self,
         )
         self.body.addWidget(self._birth_year_field)
 
         self._guardian = QLineEdit(self)
         self._guardian.setPlaceholderText("a.parent@example.com")
+        self._guardian.setMinimumHeight(FIELD_HEIGHT)
         self._guardian_field = FormField(
-            "A parent or guardian's email",
-            self._guardian,
-            hint="",
-            parent=self,
+            "A parent or guardian's email", self._guardian, parent=self
         )
         self.body.addWidget(self._guardian_field)
 
-        self._forgot = QPushButton("I have forgotten my password", self)
-        self._forgot.setObjectName("GhostButton")
+        self._forgot = QPushButton("Forgotten your password?", self)
+        self._forgot.setObjectName("SignInLink")
         self._forgot.setCursor(Qt.CursorShape.PointingHandCursor)
         self._forgot.clicked.connect(self._send_reset)
-        self.body.addWidget(self._forgot)
+        self.body.addWidget(self._forgot, 0, Qt.AlignmentFlag.AlignLeft)
 
-        self._reset_note = styled_label("", "FieldHint", parent=self, wrap=True)
+        self._reset_note = styled_label("", "SignInAside", parent=self, wrap=True)
         self._reset_note.setVisible(False)
         self.body.addWidget(self._reset_note)
 
-        self._mode_changed(mode)
+        # --------------------------------------------- without an account
+        self._without_block = QFrame(self)
+        without_layout = vbox(self._without_block, margins=0, spacing=4)
+        rule = QFrame(self._without_block)
+        rule.setObjectName("SignInRule")
+        rule.setFixedHeight(1)
+        without_layout.addSpacing(4)
+        without_layout.addWidget(rule)
+        without_layout.addSpacing(4)
+
+        self._without = QPushButton(
+            "Continue without an account", self._without_block
+        )
+        self._without.setObjectName("SignInLink")
+        self._without.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._without.clicked.connect(self._chose_without)
+        without_layout.addWidget(self._without, 0, Qt.AlignmentFlag.AlignLeft)
+        without_layout.addWidget(
+            styled_label(
+                "Everything works without one, and you can sign in later "
+                "from Settings without losing anything.",
+                "SignInAside",
+                parent=self._without_block,
+                wrap=True,
+            )
+        )
+        self._without_block.setVisible(offer_without_account)
+        self.body.addWidget(self._without_block)
+
+        # ------------------------------------------------- the other mode
+        self._switch = QPushButton("", self._footer)
+        self._switch.setObjectName("SignInLink")
+        self._switch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._switch.clicked.connect(self._flip)
+        self._footer.layout().insertWidget(1, self._switch)
+        self._cancel.setVisible(False)
+        self._submit.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        # Remembered already? Then do not ask again on the way in.
+        self._collapse_server(bool(accounts.account()))
+        self._apply_mode(mode)
         self._check_server()
 
-    # ------------------------------------------------------------ switching
+    # -------------------------------------------------------------- server
 
-    def _mode_changed(self, mode: str) -> None:
+    def _collapse_server(self, collapse: bool) -> None:
+        """Show the address as a line of text, or as a field to edit."""
+        self._server_field.setVisible(not collapse)
+        self._server_line.setVisible(collapse)
+        if collapse:
+            address = self._server.text().strip()
+            self._server_line.setText(f"{address}  ·  Change")
+        self.fit()
+
+    def _show_server_field(self) -> None:
+        self._collapse_server(False)
+        self._server.setFocus()
+
+    # --------------------------------------------------------------- modes
+
+    def _flip(self) -> None:
+        self._apply_mode(CREATE if self._mode == SIGN_IN else SIGN_IN)
+
+    def _apply_mode(self, mode: str) -> None:
         self._mode = mode
         creating = mode == CREATE
+        self._heading.setText(
+            "Create your account" if creating else "Sign in"
+        )
+        self._subheading.setText(
+            "to keep your work on more than one computer"
+            if creating
+            else "to find your work on this computer too"
+        )
         for field in (self._name_field, self._birth_year_field):
             field.setVisible(creating)
         self._password_field.set_hint(
@@ -165,10 +281,14 @@ class AccountDialog(PulseDialog):
             else ""
         )
         self._forgot.setVisible(not creating)
+        self._reset_note.setVisible(False)
         self._submit.setText("Create account" if creating else "Sign in")
+        self._switch.setText(
+            "I already have an account" if creating else "Create an account"
+        )
         self._sync_guardian()
         self.clear_message()
-        self.adjustSize()
+        self.fit()
 
     def _consent_age(self) -> int:
         return int(self._server_facts.get("consent_age") or 16)
@@ -186,11 +306,11 @@ class AccountDialog(PulseDialog):
         if needed:
             self._guardian_field.set_hint(
                 f"Because you are under {self._consent_age()}, the account is "
-                "created but does nothing until a parent or guardian follows a "
+                "made but does nothing until a parent or guardian follows a "
                 "link we email them. Your records stay on this computer either "
                 "way."
             )
-        self.adjustSize()
+        self.fit()
 
     # -------------------------------------------------------------- server
 
@@ -198,8 +318,7 @@ class AccountDialog(PulseDialog):
         address = self._server.text().strip()
         if not address:
             return
-        self._server_note.setText("Checking that address…")
-        self._server_note.setVisible(True)
+        self._server_note.setVisible(False)
         self._worker.run(
             lambda: self._accounts.check_server(address),
             on_done=self._server_answered,
@@ -208,66 +327,34 @@ class AccountDialog(PulseDialog):
 
     def _server_answered(self, facts: dict[str, Any]) -> None:
         self._server_facts = facts
-        bits = [
-            f"Accounts for ages {facts.get('min_age')} and over.",
-            f"Under {facts.get('consent_age')} needs a guardian's approval.",
-        ]
+        trouble = []
         if not facts.get("registration_open", True):
-            bits.append("This server is not taking new accounts.")
+            trouble.append("This server is not taking new accounts.")
         if not facts.get("can_send_email", True):
-            bits.append(
-                "It cannot send email yet, so confirmation links will not arrive."
+            trouble.append(
+                "It cannot send email, so no confirmation link will arrive and "
+                "the account will not be able to sync."
             )
-        self._server_note.setText(" ".join(bits))
-        self._server_note.setVisible(True)
+        self._server_note.setText(" ".join(trouble))
+        self._server_note.setVisible(bool(trouble))
         self._sync_guardian()
+        self.fit()
 
     def _server_unreachable(self, error: Exception) -> None:
-        message = getattr(error, "message", str(error))
-        self._server_note.setText(message)
+        self._server_note.setText(getattr(error, "message", str(error)))
         self._server_note.setVisible(True)
-
-    # ---------------------------------------------------------- validation
-
-    def validate(self) -> list[str]:
-        problems: list[str] = []
-        if not self._server.text().strip():
-            problems.append("Enter the address of your PULSE server.")
-        if "@" not in self._email.text():
-            problems.append("Enter your email address.")
-        if not self._password.text():
-            problems.append("Enter your password.")
-        if self._mode == CREATE:
-            if not self._name.text().strip():
-                problems.append("Enter the name you want to be called.")
-            if len(self._password.text()) < 10:
-                problems.append("Use a password of at least 10 characters.")
-            if self._age() < self._minimum_age():
-                problems.append(
-                    f"Accounts on this server are for ages {self._minimum_age()} "
-                    "and over. PULSE still works on this computer without one: "
-                    "everything is there, it just stays on this machine."
-                )
-            elif self._age() < self._consent_age() and "@" not in self._guardian.text():
-                problems.append("Enter a parent or guardian's email address.")
-        return problems
+        self.fit()
 
     # ------------------------------------------------------ password reset
 
     def _send_reset(self) -> None:
-        """Ask the server to email a reset link.
-
-        The answer is the same whether or not the address has an account -
-        the server will not say which addresses are registered, and neither
-        will this.
-        """
         address = self._email.text().strip()
         server = self._server.text().strip()
         if "@" not in address:
             self.show_message("Enter your email address first.")
             return
         if not server:
-            self.show_message("Enter the address of your PULSE server first.")
+            self.show_message("Enter your PULSE server's address first.")
             return
         self._forgot.setEnabled(False)
         self._reset_note.setText("Asking the server…")
@@ -289,6 +376,44 @@ class AccountDialog(PulseDialog):
     def _reset_failed(self, error: Exception) -> None:
         self._forgot.setEnabled(True)
         self._reset_note.setText(getattr(error, "message", str(error)))
+
+    # ------------------------------------------------- without an account
+
+    def _chose_without(self) -> None:
+        self.choice = WITHOUT
+        self.reject()
+
+    def reject(self) -> None:
+        # Escape and the close button mean the same as the button: carry on
+        # without one. They have still been asked.
+        self.choice = WITHOUT
+        super().reject()
+
+    # ---------------------------------------------------------- validation
+
+    def validate(self) -> list[str]:
+        problems: list[str] = []
+        if not self._server.text().strip():
+            problems.append("Enter the address of your PULSE server.")
+        if "@" not in self._email.text():
+            problems.append("Enter your email address.")
+        if not self._password.text():
+            problems.append("Enter your password.")
+        if self._mode == CREATE:
+            if not self._name.text().strip():
+                problems.append("Enter the name you want to be called.")
+            if len(self._password.text()) < 10:
+                problems.append("Use a password of at least 10 characters.")
+            if self._age() < self._minimum_age():
+                problems.append(
+                    f"Accounts on this server are for ages "
+                    f"{self._minimum_age()} and over. PULSE still works on "
+                    "this computer without one: everything is there, it just "
+                    "stays on this machine."
+                )
+            elif self._age() < self._consent_age() and "@" not in self._guardian.text():
+                problems.append("Enter a parent or guardian's email address.")
+        return problems
 
     # -------------------------------------------------------------- submit
 
@@ -336,14 +461,12 @@ class AccountDialog(PulseDialog):
 
     def _succeeded(self, answer: dict[str, Any]) -> None:
         self.outcome = answer
+        self.choice = self._mode
         self._set_working(False)
         self.accept()
 
     def _refused(self, error: Exception) -> None:
         self._set_working(False)
-        message = getattr(error, "message", str(error))
-        code = getattr(error, "code", "")
-        if code == "email_taken":
-            self._modes.set_current(SIGN_IN)
-            self._mode_changed(SIGN_IN)
-        self.show_message(message)
+        if getattr(error, "code", "") == "email_taken":
+            self._apply_mode(SIGN_IN)
+        self.show_message(getattr(error, "message", str(error)))

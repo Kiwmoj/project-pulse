@@ -252,24 +252,61 @@ server doing its job. If you genuinely want a throwaway demo, add
 
 Without it, every account stops at the confirmation step and no guardian can
 approve anything. The server refuses to start in production without it, for
-that reason.
+that reason - and a server whose email is merely *broken* looks completely
+healthy: it starts, it answers, it accepts a registration, and then nothing
+arrives. So check it before anybody signs up:
 
-Any SMTP provider works. Free tiers that are comfortably large enough for a
-school exist — Resend, Brevo, Mailgun and others all have one; compare their
-current limits rather than trusting a number written here. You need:
+```powershell
+python -m pulse_server --test-email you@example.com
+```
+
+### Gmail
+
+Works, and is the quickest thing to reach for if you already have an account.
 
 ```
-PULSE_SMTP_HOST=
+PULSE_SMTP_HOST=smtp.gmail.com
 PULSE_SMTP_PORT=587
-PULSE_SMTP_USER=
-PULSE_SMTP_PASSWORD=
-PULSE_SMTP_SENDER=pulse@yourdomain.example
+PULSE_SMTP_TLS=1
+PULSE_SMTP_USER=you@gmail.com
+PULSE_SMTP_PASSWORD=<an app password>
+PULSE_SMTP_SENDER=you@gmail.com
 ```
 
-Most providers want the sending domain verified before they will deliver
-anything. Do that first; it is the step that takes a day when DNS is slow.
+**It has to be an App Password.** Your normal Google password will not work -
+Google finished removing plain-password SMTP in May 2025, and you will get a
+`535` authentication failure. An App Password needs 2-Step Verification turned
+on first:
 
----
+> myaccount.google.com → **Security** → turn on **2-Step Verification** →
+> then **App passwords** → create one, name it `PULSE`
+
+It is sixteen characters. Copy it straight into `PULSE_SMTP_PASSWORD`. Note
+that changing your Google password revokes every app password you have made,
+so if email stops working months from now, that is the first thing to check.
+
+Two things worth knowing before you use your own address:
+
+* **It is the "from" on every email a student or a parent receives.** A
+  guardian deciding whether to approve their child's account will see it. That
+  is fine for yourself or a handful of friends; for a class, a separate
+  address reads better and keeps your personal inbox out of it.
+* **Free Gmail sends about 500 a day.** Ample for a school, and worth knowing
+  it is not unlimited.
+
+### Anything else
+
+Resend, Brevo, Mailgun and the rest all work the same way and have free tiers;
+fill in the same five values. Most want the sending domain verified before
+they will deliver anything, which is the step that takes a day when DNS is
+slow - start it early.
+
+### Or no provider at all
+
+For a server on `127.0.0.1` that only you use, set `PULSE_MAIL_DIR` instead
+and the emails are written there as text files you open and click. The server
+refuses that arrangement on any address other people can reach, because then
+those emails would land on your disk and reach nobody.
 
 ## Before you tell anybody it exists
 

@@ -172,27 +172,22 @@ class PulseApplication:
         if self.settings.account_offered() or services.accounts.signed_in():
             return
         try:
-            from pulse.ui.dialogs.account_dialog import CREATE, SIGN_IN, AccountDialog
-            from pulse.ui.dialogs.welcome_dialog import WelcomeDialog
-            from pulse.ui.dialogs.welcome_dialog import CREATE as WANT_CREATE
-            from pulse.ui.dialogs.welcome_dialog import SIGN_IN as WANT_SIGN_IN
+            from pulse.ui.dialogs.account_dialog import WITHOUT, AccountDialog
 
-            welcome = WelcomeDialog(self.theme, parent=window)
-            welcome.exec()
+            dialog = AccountDialog(
+                self.theme,
+                services.accounts,
+                offer_without_account=True,
+                parent=window,
+            )
+            dialog.exec()
             # Recorded whatever they chose, including closing it: they have
             # been asked, and being asked again every launch is not an offer,
             # it is nagging.
             self.settings.set_account_offered()
-            logger.info("Account offered at start-up; chose %s", welcome.choice)
-
-            if welcome.choice in (WANT_CREATE, WANT_SIGN_IN):
-                mode = CREATE if welcome.choice == WANT_CREATE else SIGN_IN
-                dialog = AccountDialog(
-                    self.theme, services.accounts, mode=mode, parent=window
-                )
-                if dialog.exec():
-                    logger.info("Signed in at start-up")
-                    window._refresh_storage_note()  # noqa: SLF001
+            logger.info("Account offered at start-up; chose %s", dialog.choice)
+            if dialog.choice != WITHOUT:
+                window._refresh_storage_note()  # noqa: SLF001
         except Exception:  # noqa: BLE001 - never let this stop the application
             logger.exception("Could not offer an account at start-up")
 

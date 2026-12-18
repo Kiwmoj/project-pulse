@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Print a signing key and exit.")
     parser.add_argument("--digest", action="store_true",
                         help="Print recent reports and feedback, then exit.")
+    parser.add_argument("--test-email", metavar="ADDRESS", default=None,
+                        help="Send one test message there and exit.")
     parser.add_argument("--days", type=int, default=7)
     args = parser.parse_args(argv)
 
@@ -70,6 +72,46 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuration problem:\n\n{exc}\n", file=sys.stderr)
         return 2
+
+    if args.test_email:
+        # Worth doing before anybody creates an account. A server whose email
+        # does not work looks completely healthy: it starts, it answers, it
+        # accepts a registration - and then the confirmation never arrives and
+        # the account can never sync. This is the cheapest way to find out.
+        from pulse_server.mail import Message, build_mailer
+
+        try:
+            mailer = build_mailer(settings, logging.getLogger("pulse_server"))
+        except RuntimeError as exc:
+            print(f"Cannot send email:\n\n{exc}\n", file=sys.stderr)
+            return 2
+        print(f"Sending a test message to {args.test_email} ...")
+        try:
+            mailer.send(
+                Message(
+                    to=args.test_email,
+                    subject="PULSE test message",
+                    body=(
+                        "This is a test from your PULSE account server.\n\n"
+                        "If you are reading it, the confirmation and "
+                        "guardian-consent emails will reach people too.\n\n"
+                        f"Server: {settings.base_url}\n"
+                    ),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the whole point is the reason
+            print(f"\nIt did not send:\n\n  {type(exc).__name__}: {exc}\n",
+                  file=sys.stderr)
+            if settings.smtp_host and "gmail" in settings.smtp_host:
+                print(
+                    "With Gmail this is almost always the password. A normal\n"
+                    "Google password will not work: you need an App Password,\n"
+                    "which needs 2-Step Verification turned on first.\n",
+                    file=sys.stderr,
+                )
+            return 1
+        print("Sent. Check the inbox, and the spam folder.")
+        return 0
 
     if args.digest:
         from pulse_server.storage import Store

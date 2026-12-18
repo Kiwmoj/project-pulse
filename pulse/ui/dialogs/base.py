@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -36,6 +36,7 @@ class PulseDialog(QDialog):
         subtitle: str = "",
         submit_text: str = "Save",
         width: int = 460,
+        show_header: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -69,6 +70,10 @@ class PulseDialog(QDialog):
         header_layout.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
         self._header = header
         frame_layout.addWidget(header)
+        # A screen that leads with its own large heading does not want a
+        # second, smaller one in a bar above it. The title is still set on the
+        # window, so the task bar and screen readers have it.
+        header.setVisible(show_header)
 
         # -------------------------------------------------------------- body
         # The body scrolls. A form with a dozen fields is taller than a
@@ -136,13 +141,34 @@ class PulseDialog(QDialog):
         width = max(super().sizeHint().width(), body.width(), self.minimumWidth())
         return QSize(width, min(wanted, self._room_on_screen()))
 
+    def fit(self) -> None:
+        """Resize to what the contents actually need.
+
+        Use this rather than adjustSize() anywhere a dialog changes shape -
+        showing a field, hiding a section. Qt caps adjustSize() at two thirds
+        of the screen for a top-level widget, so calling it after the dialog
+        has settled shrinks it back and puts a scrollbar on a form that had
+        room. sizeHint() already refuses to exceed 90% of the screen.
+        """
+        if self._sized:
+            self.resize(self.sizeHint())
+
     def showEvent(self, event: object) -> None:  # noqa: N802 - Qt naming
         """Settle the size once, the first time the dialog is shown."""
         super().showEvent(event)  # type: ignore[arg-type]
         if self._sized:
             return
         self._sized = True
-        self.adjustSize()
+        # Deferred by one turn of the event loop. At showEvent the body has
+        # not been laid out yet, so sizeHint() is an underestimate and the
+        # dialog settles smaller than its own contents - which shows up as a
+        # scrollbar on a form that plainly had room.
+        #
+        # resize(), not adjustSize(): Qt caps adjustSize() at two thirds of
+        # the screen for a top-level widget. sizeHint() already refuses to
+        # exceed 90% of the screen, which is the limit that matters.
+        QTimer.singleShot(0, lambda: self.resize(self.sizeHint()))
+
 
     def _room_on_screen(self) -> int:
         """How tall a dialog may be on the screen it is opening on."""
