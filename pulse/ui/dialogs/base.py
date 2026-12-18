@@ -99,11 +99,14 @@ class PulseDialog(QDialog):
         self._message.setVisible(False)
         footer_layout.addWidget(self._message, 1)
 
-        cancel = QPushButton("Cancel", footer)
-        cancel.setObjectName("GhostButton")
-        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        cancel.clicked.connect(self.reject)
-        footer_layout.addWidget(cancel)
+        # Held, so a dialog whose own buttons already say "do nothing" can
+        # hide it. Two controls that mean the same thing is one more decision
+        # than the person came here to make.
+        self._cancel = QPushButton("Cancel", footer)
+        self._cancel.setObjectName("GhostButton")
+        self._cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cancel.clicked.connect(self.reject)
+        footer_layout.addWidget(self._cancel)
 
         self._submit = QPushButton(submit_text, footer)
         self._submit.setObjectName("PrimaryButton")

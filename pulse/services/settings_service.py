@@ -34,6 +34,10 @@ class SettingKeys:
     REPORTING_ENABLED: Final[str] = "reporting.enabled"
     #: A random id for this installation. Not a person, and replaceable.
     REPORTING_INSTALL_ID: Final[str] = "reporting.install_id"
+    #: Whether the student has been offered an account at start-up and made a
+    #: choice. Once they have, PULSE stops asking: an application that offers
+    #: the same thing every launch is one that has not listened.
+    ACCOUNT_OFFERED: Final[str] = "account.offered"
 
 
 DEFAULTS: Final[dict[str, Any]] = {
@@ -143,6 +147,13 @@ class SettingsService:
 
     def set_reporting_enabled(self, enabled: bool) -> None:
         self._repo.set(SettingKeys.REPORTING_ENABLED, bool(enabled))
+
+    def account_offered(self) -> bool:
+        """Whether the welcome screen has already been answered."""
+        return self._repo.get_bool(SettingKeys.ACCOUNT_OFFERED, False)
+
+    def set_account_offered(self, offered: bool = True) -> None:
+        self._repo.set(SettingKeys.ACCOUNT_OFFERED, bool(offered))
 
     def install_id(self) -> str:
         return self._repo.get_str(SettingKeys.REPORTING_INSTALL_ID, "")
