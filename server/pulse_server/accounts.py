@@ -22,6 +22,7 @@ is a way of listing which students have accounts.
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -104,7 +105,9 @@ class LinkRequest:
 @dataclass(frozen=True, slots=True)
 class Registration:
     account: Account
-    verification: LinkRequest
+    #: None when the address needed no confirming - a Google sign-in, where
+    #: Google has already checked it.
+    verification: LinkRequest | None
     consent: LinkRequest | None
 
 
@@ -248,6 +251,129 @@ class Accounts:
         if guardian:
             consent = self._issue_link(account, "guardian_consent", CONSENT_TTL, guardian)
         return Registration(account=account, verification=verification, consent=consent)
+
+    # ------------------------------------------------------- google sign-in
+
+    def account_for_google(self, email: str) -> Account | None:
+        """An existing account for a Google address, if there is one."""
+        return self.by_email(email)
+
+    def adopt_google_account(self, account: Account) -> Account:
+        """Sign an existing account in via Google.
+
+        Google has confirmed the address, which is the same thing our own
+        confirmation email checks, so an account that reached us this way is
+        confirmed by that fact. It does not shortcut anything else: a guardian
+        still has to approve an under-age account.
+        """
+        if not account.email_verified:
+            self.store.execute(
+                """
+                UPDATE accounts SET email_verified_at = datetime('now'),
+                                    updated_at = datetime('now')
+                WHERE id = ? AND email_verified_at IS NULL
+                """,
+                (account.id,),
+            )
+        self.store.execute(
+            "UPDATE accounts SET last_seen_at = datetime('now') WHERE id = ?",
+            (account.id,),
+        )
+        refreshed = self.by_id(account.id)
+        assert refreshed is not None
+        return refreshed
+
+    def create_from_google(
+        self,
+        *,
+        email: str,
+        display_name: str,
+        birth_year: int,
+        guardian_email: str | None = None,
+    ) -> Registration:
+        """Make an account from a Google identity and a birth year.
+
+        The birth year is not Google's to give - it will not tell you, and
+        nothing about having a Google account implies an age. So it is asked
+        for here, and the same rules apply as to any other registration: too
+        young is refused, under the consent age waits for a guardian.
+
+        No verification email is sent. Google has already confirmed the
+        address, and asking somebody to confirm an address they just proved
+        they own is noise.
+        """
+        if not self.settings.registration_open:
+            raise Forbidden(
+                "This server is not accepting new accounts at the moment.",
+                code="registration_closed",
+            )
+
+        address = security.normalise_email(email)
+        name = " ".join((display_name or "").split()) or address.split("@")[0]
+        this_year = security.now().year
+        if birth_year < this_year - 120 or birth_year > this_year:
+            raise ValidationFailed("Enter the year you were born.", code="bad_birth_year")
+
+        age = self.age_from_year(birth_year)
+        if age < self.settings.min_age:
+            raise ValidationFailed(
+                f"PULSE accounts are for students aged {self.settings.min_age} "
+                "and over. You can still use PULSE on this computer without an "
+                "account: everything works, it just stays on this machine.",
+                code="too_young",
+                status=403,
+            )
+
+        guardian = None
+        if self.needs_guardian(birth_year):
+            if not guardian_email:
+                raise ValidationFailed(
+                    "Because you are under "
+                    f"{self.settings.consent_age}, a parent or guardian has to "
+                    "approve the account. Enter an email address for them.",
+                    code="guardian_email_required",
+                )
+            guardian = security.normalise_email(guardian_email)
+            if guardian == address:
+                raise ValidationFailed(
+                    "The guardian's email has to be different from your own.",
+                    code="bad_guardian_email",
+                )
+
+        # No password, and no way to guess one into existence: a random secret
+        # nobody holds, hashed. Signing in happens through Google, or by using
+        # the password-reset flow to set one.
+        unusable = security.hash_password(secrets.token_urlsafe(48))
+
+        with self.store.transaction() as connection:
+            if self.by_email(address) is not None:
+                raise ValidationFailed(
+                    "There is already an account with that email address.",
+                    code="email_taken",
+                    status=409,
+                )
+            cursor = connection.execute(
+                """
+                INSERT INTO accounts
+                    (email, password_hash, display_name, birth_year,
+                     guardian_email, email_verified_at)
+                VALUES (?, ?, ?, ?, ?, datetime('now'))
+                """,
+                (address, unusable, name, birth_year, guardian),
+            )
+            account_id = int(cursor.lastrowid)
+            connection.execute(
+                "INSERT INTO sync_state (account_id, revision) VALUES (?, 0)",
+                (account_id,),
+            )
+
+        account = self.by_id(account_id)
+        assert account is not None
+        consent = None
+        if guardian:
+            consent = self._issue_link(account, "guardian_consent", CONSENT_TTL, guardian)
+        # verification deliberately omitted: Google already did it.
+        return Registration(account=account, verification=None, consent=consent)
 
     # --------------------------------------------------------------- signing in
 

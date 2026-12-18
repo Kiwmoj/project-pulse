@@ -128,6 +128,25 @@ _SCHEMA: tuple[str, ...] = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_conflicts_account ON sync_conflicts (account_id, kind, uuid)",
+    # ------------------------------------------------------- google sign-in
+    # One row per sign-in attempt. `state` ties Google's callback back to the
+    # request that began it; `code` is what the desktop application swaps for
+    # real tokens, once, within a couple of minutes.
+    """
+    CREATE TABLE IF NOT EXISTS google_sign_ins (
+        state        TEXT PRIMARY KEY,
+        redirect_uri TEXT NOT NULL,
+        code         TEXT UNIQUE,
+        email        TEXT,
+        display_name TEXT,
+        subject      TEXT,
+        account_id   INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
+        needs_profile INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+        used_at      TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_google_code ON google_sign_ins (code)",
     # -------------------------------------------------------------- feedback
     """
     CREATE TABLE IF NOT EXISTS telemetry_events (

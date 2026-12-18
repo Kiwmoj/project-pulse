@@ -214,6 +214,43 @@ class AccountService:
             expires_at=self._expiry(tokens.get("expires_in")),
         )
 
+    def google_sign_in_available(self, server_url: str) -> bool:
+        """Whether this server has been set up for Google sign-in."""
+        try:
+            return bool(self.check_server(server_url).get("google_sign_in"))
+        except RemoteError:
+            return False
+
+    def begin_google(self, server_url: str):
+        """Open the browser and wait for the one-time code. Blocking."""
+        from pulse.services.google_sign_in import sign_in_with_google
+
+        return sign_in_with_google(server_url)
+
+    def finish_google(
+        self,
+        *,
+        server_url: str,
+        code: str,
+        birth_year: int | None = None,
+        guardian_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Swap the one-time code for PULSE tokens and remember the account."""
+        answer = self._client(server_url).exchange_google(
+            code=code,
+            birth_year=birth_year,
+            guardian_email=guardian_email,
+            device_label=self._device_label,
+        )
+        previous = self._sync.account()
+        changed_account = bool(
+            previous
+            and previous.email
+            and previous.email != (answer.get("account") or {}).get("email")
+        )
+        self._adopt(server_url, answer, fresh_account=changed_account)
+        return answer
+
     def sign_out(self) -> None:
         """Tell the server, then forget the tokens here either way.
 

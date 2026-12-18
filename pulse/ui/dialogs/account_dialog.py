@@ -51,6 +51,9 @@ from pulse.ui.work import Worker
 
 SIGN_IN = "sign_in"
 CREATE = "create"
+#: Google has said who they are; PULSE still needs the one thing Google will
+#: never tell it.
+GOOGLE_PROFILE = "google_profile"
 #: Chosen to carry on with no account at all. Only offered at start-up.
 WITHOUT = "without"
 
@@ -152,7 +155,8 @@ class AccountDialog(PulseDialog):
         self._email = QLineEdit(self)
         self._email.setPlaceholderText("you@school.example")
         self._email.setMinimumHeight(FIELD_HEIGHT)
-        self.body.addWidget(FormField("Email", self._email, parent=self))
+        self._email_field = FormField("Email", self._email, parent=self)
+        self.body.addWidget(self._email_field)
 
         self._password = QLineEdit(self)
         self._password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -188,6 +192,22 @@ class AccountDialog(PulseDialog):
             "A parent or guardian's email", self._guardian, parent=self
         )
         self.body.addWidget(self._guardian_field)
+
+        # Text, not Google's "G" mark. The official button needs their brand
+        # asset pack and has rules about how it may be drawn; a lookalike logo
+        # drawn from memory is worse than no logo, especially on a screen
+        # asking for a password.
+        self._google = QPushButton("Continue with Google", self)
+        self._google.setObjectName("GhostButton")
+        self._google.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._google.setMinimumHeight(FIELD_HEIGHT)
+        self._google.clicked.connect(self._start_google)
+        self._google.setVisible(False)
+        self.body.addWidget(self._google)
+
+        self._google_note = styled_label("", "SignInAside", parent=self, wrap=True)
+        self._google_note.setVisible(False)
+        self.body.addWidget(self._google_note)
 
         self._forgot = QPushButton("Forgotten your password?", self)
         self._forgot.setObjectName("SignInLink")
@@ -225,6 +245,7 @@ class AccountDialog(PulseDialog):
                 wrap=True,
             )
         )
+        self._offer_without = offer_without_account
         self._without_block.setVisible(offer_without_account)
         self.body.addWidget(self._without_block)
 
@@ -236,6 +257,9 @@ class AccountDialog(PulseDialog):
         self._footer.layout().insertWidget(1, self._switch)
         self._cancel.setVisible(False)
         self._submit.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        #: Set once Google has handed back a code and PULSE still needs an age.
+        self._google_code: str | None = None
 
         # Remembered already? Then do not ask again on the way in.
         self._collapse_server(bool(accounts.account()))
@@ -265,24 +289,43 @@ class AccountDialog(PulseDialog):
     def _apply_mode(self, mode: str) -> None:
         self._mode = mode
         creating = mode == CREATE
-        self._heading.setText(
-            "Create your account" if creating else "Sign in"
+        finishing = mode == GOOGLE_PROFILE
+
+        if finishing:
+            self._heading.setText("Almost there")
+            self._subheading.setText(
+                "Google does not tell anybody your age, so PULSE has to ask"
+            )
+        else:
+            self._heading.setText("Create your account" if creating else "Sign in")
+            self._subheading.setText(
+                "to keep your work on more than one computer"
+                if creating
+                else "to find your work on this computer too"
+            )
+
+        # Finishing a Google sign-in needs none of these: Google has said who
+        # they are and there is no PULSE password to set.
+        for field in (self._email_field, self._password_field):
+            field.setVisible(not finishing)
+        self._name_field.setVisible(creating)
+        self._birth_year_field.setVisible(creating or finishing)
+        self._google.setVisible(
+            not finishing and bool(self._server_facts.get("google_sign_in"))
         )
-        self._subheading.setText(
-            "to keep your work on more than one computer"
-            if creating
-            else "to find your work on this computer too"
-        )
-        for field in (self._name_field, self._birth_year_field):
-            field.setVisible(creating)
+        self._google_note.setVisible(False)
         self._password_field.set_hint(
             "At least 10 characters. A short phrase beats a short word."
             if creating
             else ""
         )
-        self._forgot.setVisible(not creating)
+        self._forgot.setVisible(not creating and not finishing)
         self._reset_note.setVisible(False)
-        self._submit.setText("Create account" if creating else "Sign in")
+        self._without_block.setVisible(self._offer_without and not finishing)
+        self._switch.setVisible(not finishing)
+        self._submit.setText(
+            "Finish" if finishing else ("Create account" if creating else "Sign in")
+        )
         self._switch.setText(
             "I already have an account" if creating else "Create an account"
         )
@@ -301,7 +344,9 @@ class AccountDialog(PulseDialog):
         return today().year - self._birth_year.value() - 1
 
     def _sync_guardian(self) -> None:
-        needed = self._mode == CREATE and self._age() < self._consent_age()
+        needed = self._mode in (CREATE, GOOGLE_PROFILE) and (
+            self._age() < self._consent_age()
+        )
         self._guardian_field.setVisible(needed)
         if needed:
             self._guardian_field.set_hint(
@@ -337,6 +382,9 @@ class AccountDialog(PulseDialog):
             )
         self._server_note.setText(" ".join(trouble))
         self._server_note.setVisible(bool(trouble))
+        self._google.setVisible(
+            self._mode != GOOGLE_PROFILE and bool(facts.get("google_sign_in"))
+        )
         self._sync_guardian()
         self.fit()
 
@@ -377,6 +425,72 @@ class AccountDialog(PulseDialog):
         self._forgot.setEnabled(True)
         self._reset_note.setText(getattr(error, "message", str(error)))
 
+    # ------------------------------------------------------ google sign-in
+
+    def _start_google(self) -> None:
+        """Open the browser, then wait for the server to hand a code back."""
+        server = self._server.text().strip()
+        if not server:
+            self.show_message("Enter your PULSE server's address first.")
+            return
+        if self._worker.busy:
+            return
+        self._google.setEnabled(False)
+        self._google.setText("Waiting for your browser…")
+        self._google_note.setText(
+            "A browser window has opened. Choose your Google account there, "
+            "then come back."
+        )
+        self._google_note.setVisible(True)
+        self.fit()
+        self._worker.run(
+            lambda: self._accounts.begin_google(server),
+            on_done=self._google_came_back,
+            on_failed=self._google_failed,
+        )
+
+    def _google_came_back(self, result: Any) -> None:
+        self._google.setEnabled(True)
+        self._google.setText("Continue with Google")
+        self._google_code = result.code
+        if result.needs_profile:
+            # Google has confirmed who they are and will never say how old
+            # they are. That question is PULSE's, and it is not optional.
+            self._google_note.setVisible(False)
+            self._apply_mode(GOOGLE_PROFILE)
+            return
+        self._finish_google()
+
+    def _finish_google(self) -> None:
+        server = self._server.text().strip()
+        code = self._google_code or ""
+        birth_year = (
+            self._birth_year.value() if self._mode == GOOGLE_PROFILE else None
+        )
+        guardian = (
+            self._guardian.text().strip() or None
+            if self._mode == GOOGLE_PROFILE
+            else None
+        )
+        self._set_working(True)
+        self._worker.run(
+            lambda: self._accounts.finish_google(
+                server_url=server,
+                code=code,
+                birth_year=birth_year,
+                guardian_email=guardian,
+            ),
+            on_done=self._succeeded,
+            on_failed=self._refused,
+        )
+
+    def _google_failed(self, error: Exception) -> None:
+        self._google.setEnabled(True)
+        self._google.setText("Continue with Google")
+        self._google_note.setText(getattr(error, "message", str(error)))
+        self._google_note.setVisible(True)
+        self.fit()
+
     # ------------------------------------------------- without an account
 
     def _chose_without(self) -> None:
@@ -395,6 +509,17 @@ class AccountDialog(PulseDialog):
         problems: list[str] = []
         if not self._server.text().strip():
             problems.append("Enter the address of your PULSE server.")
+        if self._mode == GOOGLE_PROFILE:
+            # Google has supplied the identity; only the age is outstanding.
+            if self._age() < self._minimum_age():
+                problems.append(
+                    f"Accounts on this server are for ages "
+                    f"{self._minimum_age()} and over. PULSE still works on "
+                    "this computer without one."
+                )
+            elif self._age() < self._consent_age() and "@" not in self._guardian.text():
+                problems.append("Enter a parent or guardian's email address.")
+            return problems
         if "@" not in self._email.text():
             problems.append("Enter your email address.")
         if not self._password.text():
@@ -423,6 +548,9 @@ class AccountDialog(PulseDialog):
             self.show_message(problems[0])
             return
         if self._worker.busy:
+            return
+        if self._mode == GOOGLE_PROFILE:
+            self._finish_google()
             return
 
         self._set_working(True)
@@ -454,7 +582,11 @@ class AccountDialog(PulseDialog):
         self._submit.setText(
             "Working…"
             if working
-            else ("Create account" if self._mode == CREATE else "Sign in")
+            else (
+                "Finish"
+                if self._mode == GOOGLE_PROFILE
+                else ("Create account" if self._mode == CREATE else "Sign in")
+            )
         )
         if working:
             self.clear_message()

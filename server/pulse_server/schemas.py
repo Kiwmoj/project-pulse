@@ -60,6 +60,15 @@ class CloseAccountRequest(Strict):
     erase_synced_records: bool = True
 
 
+class GoogleExchangeRequest(Strict):
+    code: str = Field(min_length=1, max_length=256)
+    #: Required only when the account does not exist yet. Google will not tell
+    #: anybody an age, so PULSE has to ask.
+    birth_year: int | None = Field(default=None, ge=1900, le=2200)
+    guardian_email: str | None = Field(default=None, max_length=254)
+    device_label: str = Field(default="", max_length=120)
+
+
 class SyncRecordIn(Strict):
     kind: str = Field(max_length=40)
     uuid: str = Field(min_length=1, max_length=64)

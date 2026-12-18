@@ -16,9 +16,11 @@ import os
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from pulse_server import __version__, security
+import urllib.parse
+
+from pulse_server import __version__, google_auth, security
 from pulse_server.accounts import Accounts, LinkRequest
 from pulse_server.config import Settings, load_settings
 from pulse_server.errors import (
@@ -39,6 +41,7 @@ from pulse_server.schemas import (
     EventsRequest,
     FeedbackRequest,
     ForgetRequest,
+    GoogleExchangeRequest,
     LoginRequest,
     PushRequest,
     RefreshRequest,
@@ -73,6 +76,24 @@ def _client_address(request: Request) -> str:
         if forwarded:
             return forwarded.split(",")[0].strip()[:64]
     return (request.client.host if request.client else "unknown")[:64]
+
+
+#: Only a listener on the machine running PULSE is a legitimate destination
+#: for a sign-in code. Anything else makes this server an open redirect that
+#: hands somebody's sign-in to whoever wrote the link.
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_loopback_redirect(target: str) -> bool:
+    """Whether a sign-in may be handed back to this address."""
+    if not target:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(target)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").strip("[]").lower()
+    return parsed.scheme == "http" and host in _LOOPBACK_HOSTS
 
 
 def account_payload(accounts: Accounts, account: Account) -> dict[str, Any]:
@@ -235,6 +256,7 @@ def create_app(settings: Settings | None = None, *, store: Store | None = None) 
         return {
             "status": "ok",
             "version": __version__,
+            "google_sign_in": config.google_sign_in_ready,
             "registration_open": config.registration_open,
             "accepts_telemetry": config.accept_telemetry,
             "min_age": config.min_age,
@@ -511,6 +533,174 @@ def create_app(settings: Settings | None = None, *, store: Store | None = None) 
         feedback_id: int, _: AdminOnly
     ) -> dict[str, Any]:
         return {"updated": app.state.telemetry.mark_handled(feedback_id)}
+
+    # ----------------------------------------------------- google sign-in
+
+    @app.get("/auth/google/start")
+    def google_start(request: Request, redirect: str = "", state: str = "") -> Any:
+        """Send the browser to Google, remembering where to come back to."""
+        if not config.google_sign_in_ready:
+            raise ServiceUnavailable(
+                "This server has not been set up for Google sign-in.",
+                code="google_not_configured",
+            )
+        if not _is_loopback_redirect(redirect):
+            # Without this the server is an open redirect that hands a
+            # sign-in code to whatever address somebody puts in the link. The
+            # only legitimate destination is a listener on the machine running
+            # PULSE, which is always loopback.
+            raise ValidationFailed(
+                "That is not a address this server will send a sign-in back to.",
+                code="bad_redirect",
+            )
+        limit(request, "google", LOGIN_LIMIT)
+        handle = google_auth.new_state()
+        app.state.store.execute(
+            "INSERT INTO google_sign_ins (state, redirect_uri) VALUES (?, ?)",
+            (handle, redirect),
+        )
+        return RedirectResponse(
+            google_auth.authorisation_url(
+                client_id=config.google_client_id or "",
+                redirect_uri=config.google_redirect_uri,
+                state=handle,
+            ),
+            status_code=302,
+        )
+
+    @app.get("/auth/google/callback", response_class=HTMLResponse)
+    def google_callback(
+        code: str = "", state: str = "", error: str = ""
+    ) -> Any:
+        """Where Google sends the browser back."""
+        if error:
+            return page(
+                "Sign-in cancelled",
+                f"<h1>Google sign-in did not finish</h1><p>{error}</p>"
+                "<p class='quiet'>Nothing has changed. You can close this "
+                "and try again in PULSE.</p>",
+            )
+        row = app.state.store.one(
+            "SELECT * FROM google_sign_ins WHERE state = ?", (state,)
+        )
+        if row is None or row["used_at"] is not None:
+            return page(
+                "Sign-in not recognised",
+                "<h1>That sign-in has expired</h1><p>Start again from PULSE.</p>",
+                status=400,
+            )
+
+        accounts: Accounts = app.state.accounts
+        try:
+            id_token = google_auth.exchange_code(
+                code=code,
+                client_id=config.google_client_id or "",
+                client_secret=config.google_client_secret or "",
+                redirect_uri=config.google_redirect_uri,
+            )
+            identity = google_auth.read_identity(
+                id_token, client_id=config.google_client_id or ""
+            )
+        except ApiError as problem:
+            return page(
+                "Sign-in failed",
+                f"<h1>Google sign-in failed</h1><p>{problem.message}</p>",
+                status=problem.status,
+            )
+
+        existing = accounts.account_for_google(identity.email)
+        one_time = security.new_refresh_token()
+        app.state.store.execute(
+            """
+            UPDATE google_sign_ins
+            SET code = ?, email = ?, display_name = ?, subject = ?,
+                account_id = ?, needs_profile = ?
+            WHERE state = ?
+            """,
+            (
+                one_time,
+                identity.email,
+                identity.display_name,
+                identity.subject,
+                existing.id if existing else None,
+                0 if existing else 1,
+                state,
+            ),
+        )
+        target = (
+            f"{row['redirect_uri']}?code={urllib.parse.quote(one_time)}"
+            f"&needs={'profile' if existing is None else 'nothing'}"
+        )
+        return RedirectResponse(target, status_code=302)
+
+    @app.post(f"{API}/auth/google/exchange")
+    def google_exchange(body: GoogleExchangeRequest) -> dict[str, Any]:
+        """Swap the one-time code for ordinary PULSE tokens."""
+        accounts: Accounts = app.state.accounts
+        row = app.state.store.one(
+            "SELECT * FROM google_sign_ins WHERE code = ?", (body.code,)
+        )
+        if row is None or row["used_at"] is not None:
+            raise NotAuthenticated(
+                "That sign-in has already been used. Start again.",
+                code="google_code_spent",
+            )
+        age_seconds = int(
+            app.state.store.scalar(
+                "SELECT CAST((julianday('now') - julianday(created_at)) * 86400 AS INTEGER) "
+                "FROM google_sign_ins WHERE code = ?",
+                (body.code,),
+            )
+            or 0
+        )
+        if age_seconds > google_auth.CODE_TTL_SECONDS:
+            raise NotAuthenticated(
+                "That sign-in took too long. Start again.", code="google_code_expired"
+            )
+
+        if row["account_id"] is not None:
+            account = accounts.by_id(int(row["account_id"]))
+            if account is None or not account.is_active:
+                raise NotAuthenticated("Sign in again.", code="account_gone")
+            account = accounts.adopt_google_account(account)
+            created = None
+        else:
+            if body.birth_year is None:
+                # Google does not know anybody's age and never will. A new
+                # account cannot be made without it.
+                raise ValidationFailed(
+                    "PULSE needs the year you were born before it can make the "
+                    "account.",
+                    code="needs_profile",
+                )
+            created = accounts.create_from_google(
+                email=str(row["email"]),
+                display_name=str(row["display_name"] or ""),
+                birth_year=body.birth_year,
+                guardian_email=body.guardian_email,
+            )
+            account = created.account
+            if created.consent:
+                deliver(created.consent)
+
+        app.state.store.execute(
+            "UPDATE google_sign_ins SET used_at = datetime('now') WHERE code = ?",
+            (body.code,),
+        )
+        tokens = accounts.start_session(account, device_label=body.device_label)
+        return {
+            "account": account_payload(accounts, account),
+            "tokens": TokenResponse(
+                access_token=tokens.access_token,
+                refresh_token=tokens.refresh_token,
+                expires_in=tokens.expires_in,
+            ).model_dump(),
+            "next_step": (
+                "guardian_consent"
+                if created and created.consent
+                else "nothing"
+            ),
+        }
 
     # ------------------------------------------------------- browser pages
 

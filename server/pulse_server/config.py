@@ -98,6 +98,10 @@ class Settings:
     #: Write the emails to this folder instead of sending them. For a server
     #: on your own machine, where there is nobody to post to but you.
     mail_dir: Path | None = None
+    #: Google sign-in. Both live only on the server; the desktop application
+    #: ships neither, which is the point of doing this server-side.
+    google_client_id: str | None = None
+    google_client_secret: str | None = field(repr=False, default=None)
 
     @property
     def can_send_email(self) -> bool:
@@ -107,6 +111,15 @@ class Settings:
     @property
     def is_loopback(self) -> bool:
         return _is_loopback(self.base_url)
+
+    @property
+    def google_sign_in_ready(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def google_redirect_uri(self) -> str:
+        """Must match a redirect URI registered in the Google console exactly."""
+        return self.link("/auth/google/callback")
 
     def link(self, path: str) -> str:
         """Absolute URL for a link that goes out in an email."""
@@ -173,6 +186,21 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
                 "confirmation and guardian-consent emails would be written to "
                 "a folder on your machine and never arrive.\n\n"
                 "Configure SMTP instead, or drop PULSE_MAIL_DIR."
+            )
+
+        # Half a Google configuration is worse than none: the button appears
+        # and then fails at the last step, after the student has already
+        # handed their password to Google.
+        has_id = bool(env.get("PULSE_GOOGLE_CLIENT_ID", "").strip())
+        has_secret = bool(env.get("PULSE_GOOGLE_CLIENT_SECRET", "").strip())
+        if has_id != has_secret:
+            missing = (
+                "PULSE_GOOGLE_CLIENT_SECRET" if has_id else "PULSE_GOOGLE_CLIENT_ID"
+            )
+            raise ConfigError(
+                f"Google sign-in is half configured: {missing} is not set. Set "
+                "both or neither - with only one, the button appears and then "
+                "fails after the student has already signed in to Google."
             )
 
         min_age = _integer("PULSE_MIN_AGE", DEFAULT_MIN_AGE)
@@ -242,6 +270,8 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
             smtp_sender=env.get("PULSE_SMTP_SENDER") or None,
             smtp_use_tls=_flag("PULSE_SMTP_TLS", True),
             mail_dir=mail_dir,
+            google_client_id=env.get("PULSE_GOOGLE_CLIENT_ID") or None,
+            google_client_secret=env.get("PULSE_GOOGLE_CLIENT_SECRET") or None,
             # Hosts hand the port to the process; almost all of them use PORT,
             # and almost all require binding 0.0.0.0 rather than loopback.
             host=env.get("PULSE_HOST", "127.0.0.1").strip() or "127.0.0.1",

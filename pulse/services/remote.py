@@ -223,6 +223,23 @@ class RemoteClient:
             body={"email": email, "password": password, "device_label": device_label},
         ).body or {}
 
+    def exchange_google(
+        self,
+        *,
+        code: str,
+        birth_year: int | None,
+        guardian_email: str | None,
+        device_label: str,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"code": code, "device_label": device_label}
+        if birth_year is not None:
+            body["birth_year"] = birth_year
+        if guardian_email:
+            body["guardian_email"] = guardian_email
+        return self.request(
+            "POST", "/api/v1/auth/google/exchange", body=body
+        ).body or {}
+
     def refresh(self, refresh_token: str) -> dict[str, Any]:
         return self.request(
             "POST", "/api/v1/auth/refresh", body={"refresh_token": refresh_token}
