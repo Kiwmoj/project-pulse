@@ -26,11 +26,11 @@
 # Secrets go through `fly secrets`, never into this file. This file is in the
 # repository; secrets are not.
 
-# Globally unique across all of Fly, and it becomes the address students
-# type: https://<name>.fly.dev. "pulse-accounts" is almost certainly taken by
-# somebody else already, so change it to something you are happy to say out
-# loud, and use the same name when you run the first-time setup workflow.
-app = "pulse-accounts"
+# Globally unique across all of Fly, and it becomes the address students type:
+# https://surya-the-goat.fly.dev. Use exactly this name when running the
+# first-time setup workflow, or the deploy will look for an app that is not
+# there.
+app = "surya-the-goat"
 # sjc is San Jose. Pick the one nearest the students who will use this: a
 # server on the wrong continent adds more than a hundred milliseconds to every
 # sync, which is the difference between "it is already there" and "it is

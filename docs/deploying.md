@@ -161,9 +161,11 @@ who opens one.
    Each prompts for the value; paste it and press Enter. Nothing is echoed
    and nothing is written to your shell history.
 
-5. **Choose a name** and put it in `server/fly.toml` as `app = "..."`. It
-   becomes `https://<name>.fly.dev`, which students will type, so pick
-   something you are happy to say out loud.
+5. **The name is already set**: `surya-the-goat`, in `server/fly.toml`, so
+   the address will be `https://surya-the-goat.fly.dev`. Use exactly that name
+   when you run the setup workflow, or the deploy looks for an app that is not
+   there. To change it, edit `app = ` in that file and use the new name in
+   both places.
 
 6. **Run `Fly - first-time setup`** from the Actions tab, with that name and a
    region. Pick the one nearest the students who will use it - a server on the
