@@ -11,7 +11,10 @@
 #
 # Before running it, add these in Settings -> Secrets and variables -> Actions:
 #
-#   FLY_API_TOKEN        from `fly tokens create deploy` or the Fly dashboard
+#   FLY_API_TOKEN        an ORG-wide token, not an app-scoped deploy token:
+#                        this workflow creates the app, so a token scoped to
+#                        that app cannot exist yet. fly.io -> Account
+#                        settings -> Access tokens.
 #   PULSE_SECRET_KEY     a long random string; see the deploy guide
 #   PULSE_ADMIN_TOKEN    a long random string, for reading the digest
 #   PULSE_SMTP_HOST      your email provider's SMTP host

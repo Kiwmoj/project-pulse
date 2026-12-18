@@ -126,9 +126,21 @@ who opens one.
 1. **Make a Fly account** at fly.io and add a card. This part is yours: it is
    an account in your name with a payment method on it.
 
-2. **Create a deploy token.** Fly dashboard → Tokens, or `fly tokens create
-   deploy` if you have a machine that can run flyctl. A deploy token is
-   narrower than a personal one; prefer it.
+2. **Create an org-wide access token**, not an app-scoped deploy token.
+
+   This catches people out, and the reason is worth saying: a *deploy* token
+   is scoped to one app, and your app does not exist yet - the setup workflow
+   is what creates it. A token scoped to nothing cannot create anything, and
+   the error you get says "no access token available", which does not hint at
+   that at all.
+
+   On fly.io: your avatar, top right → **Account settings** → **Access
+   tokens** → **Create token**. That page may call it a personal access token
+   or an org token; either can create apps, which is what matters here. Copy
+   it immediately - it is shown once.
+
+   Once the app exists you can swap in a narrower app-scoped deploy token if
+   you would rather, by replacing the `FLY_API_TOKEN` secret.
 
 3. **Set up email.** Any SMTP provider. Do this before deploying: without it
    the server refuses to start, because every account would strand at the
