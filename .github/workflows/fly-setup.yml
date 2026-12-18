@@ -28,9 +28,9 @@ on:
         description: "The Fly app name (becomes <name>.fly.dev)"
         required: true
       region:
-        description: "Fly region, e.g. lhr (London), iad (Virginia)"
+        description: "Fly region. sjc San Jose, lax Los Angeles, iad Virginia, lhr London, syd Sydney"
         required: true
-        default: lhr
+        default: sjc
       volume_size_gb:
         description: "Volume size in GB. 1 is plenty to start."
         required: true

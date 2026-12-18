@@ -15,7 +15,7 @@
 # Before the first deploy, from this directory (server/):
 #
 #   fly launch --no-deploy --copy-config --name <your-app-name>
-#   fly volumes create pulse_data --size 1 --region lhr
+#   fly volumes create pulse_data --size 1 --region sjc
 #   fly secrets set PULSE_SECRET_KEY="$(python -m pulse_server --secret)"
 #   fly secrets set PULSE_BASE_URL="https://<your-app-name>.fly.dev"
 #   fly secrets set PULSE_SMTP_HOST=... PULSE_SMTP_USER=... \
@@ -26,8 +26,16 @@
 # Secrets go through `fly secrets`, never into this file. This file is in the
 # repository; secrets are not.
 
+# Globally unique across all of Fly, and it becomes the address students
+# type: https://<name>.fly.dev. "pulse-accounts" is almost certainly taken by
+# somebody else already, so change it to something you are happy to say out
+# loud, and use the same name when you run the first-time setup workflow.
 app = "pulse-accounts"
-primary_region = "lhr"
+# sjc is San Jose. Pick the one nearest the students who will use this: a
+# server on the wrong continent adds more than a hundred milliseconds to every
+# sync, which is the difference between "it is already there" and "it is
+# thinking about it". lhr London, iad Virginia, syd Sydney, fra Frankfurt.
+primary_region = "sjc"
 
 [build]
   dockerfile = "Dockerfile"

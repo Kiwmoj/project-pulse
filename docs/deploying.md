@@ -166,8 +166,11 @@ who opens one.
    something you are happy to say out loud.
 
 6. **Run `Fly - first-time setup`** from the Actions tab, with that name and a
-   region (`lhr` London, `iad` Virginia, `syd` Sydney). It creates the app and
-   the volume and stages the secrets.
+   region. Pick the one nearest the students who will use it - a server on the
+   wrong continent adds more than a hundred milliseconds to every sync.
+   `sjc` San Jose, `lax` Los Angeles, `iad` Virginia, `lhr` London, `fra`
+   Frankfurt, `syd` Sydney. It creates the app and the volume and stages the
+   secrets.
 
 7. **Push, or run `Fly - deploy` by hand.** It runs the server's 200 tests,
    deploys, and then checks the live address from the outside - the same
@@ -187,7 +190,7 @@ fly launch --no-deploy --copy-config --name your-pulse-server
 ```
 
 ```powershell
-fly volumes create pulse_data --size 1 --region lhr
+fly volumes create pulse_data --size 1 --region sjc
 ```
 
 ```powershell
