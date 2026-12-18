@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QLineEdit, QSpinBox, QWidget
+from PySide6.QtWidgets import QLineEdit, QPushButton, QSpinBox, QWidget
 
 from pulse.core.datetime_utils import today
 from pulse.services.account_service import DEFAULT_SERVER, AccountService
@@ -139,14 +139,15 @@ class AccountDialog(PulseDialog):
         )
         self.body.addWidget(self._guardian_field)
 
-        self._forgot = styled_label(
-            "Forgotten the password? Fill in the address above and press "
-            "Sign in; PULSE will offer to send a reset link.",
-            "FieldHint",
-            parent=self,
-            wrap=True,
-        )
+        self._forgot = QPushButton("I have forgotten my password", self)
+        self._forgot.setObjectName("GhostButton")
+        self._forgot.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._forgot.clicked.connect(self._send_reset)
         self.body.addWidget(self._forgot)
+
+        self._reset_note = styled_label("", "FieldHint", parent=self, wrap=True)
+        self._reset_note.setVisible(False)
+        self.body.addWidget(self._reset_note)
 
         self._mode_changed(mode)
         self._check_server()
@@ -250,6 +251,44 @@ class AccountDialog(PulseDialog):
             elif self._age() < self._consent_age() and "@" not in self._guardian.text():
                 problems.append("Enter a parent or guardian's email address.")
         return problems
+
+    # ------------------------------------------------------ password reset
+
+    def _send_reset(self) -> None:
+        """Ask the server to email a reset link.
+
+        The answer is the same whether or not the address has an account -
+        the server will not say which addresses are registered, and neither
+        will this.
+        """
+        address = self._email.text().strip()
+        server = self._server.text().strip()
+        if "@" not in address:
+            self.show_message("Enter your email address first.")
+            return
+        if not server:
+            self.show_message("Enter the address of your PULSE server first.")
+            return
+        self._forgot.setEnabled(False)
+        self._reset_note.setText("Asking the server…")
+        self._reset_note.setVisible(True)
+        self._worker.run(
+            lambda: self._accounts.begin_password_reset(address, server_url=server),
+            on_done=self._reset_asked,
+            on_failed=self._reset_failed,
+        )
+
+    def _reset_asked(self, answer: dict[str, Any]) -> None:
+        self._forgot.setEnabled(True)
+        self._reset_note.setText(
+            str(answer.get("detail"))
+            or "If there is an account with that address, a reset link is on "
+            "its way. Check the inbox, and the spam folder."
+        )
+
+    def _reset_failed(self, error: Exception) -> None:
+        self._forgot.setEnabled(True)
+        self._reset_note.setText(getattr(error, "message", str(error)))
 
     # -------------------------------------------------------------- submit
 

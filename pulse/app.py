@@ -48,6 +48,7 @@ class PulseApplication:
         self.dashboard: DashboardService | None = None
         self.services: Services | None = None
         self.theme: ThemeManager | None = None
+        self._started_at: float | None = None
         self.window: MainWindow | None = None
 
     # ------------------------------------------------------------- start-up
@@ -117,6 +118,7 @@ class PulseApplication:
     def run(self, argv: Sequence[str] | None = None) -> int:
         """Full start-up, event loop, and ordered shutdown."""
         started_at = time.perf_counter()
+        self._started_at = started_at
         self.configure_logging()
         app = self.create_qt_application(argv)
         install_excepthook(self._report_unexpected_error)
@@ -142,6 +144,9 @@ class PulseApplication:
         # screen is a notice nobody reads.
         self._ask_about_reporting(window)
         self._report_start(started_at)
+        # After the notice, so a student who has just declined is not synced
+        # or reported on by a timer that was already running.
+        window.start_background_work()
         try:
             exit_code = app.exec()
         finally:
@@ -186,8 +191,42 @@ class PulseApplication:
             schema_version=self.data.db.schema_version,
         )
 
+    def _report_close(self) -> None:
+        """A closing report. Stays queued and goes with the next start.
+
+        Deliberately not flushed here. Quitting must not wait on a network,
+        and the queue is a table rather than a list precisely so the last
+        session's reports survive to the next one.
+        """
+        services = getattr(self, "services", None)
+        if services is None or self.data is None:
+            return
+        try:
+            if self._started_at is not None:
+                services.telemetry.record(
+                    "app_closed",
+                    session_seconds=int(time.perf_counter() - self._started_at),
+                    pages_visited=len(getattr(self.window, "_pages", ()) or ()),
+                )
+            counts = self.data.db
+            services.telemetry.record(
+                "record_counts",
+                activities=counts.query_one("SELECT COUNT(*) AS n FROM activities")["n"],
+                workouts=counts.query_one("SELECT COUNT(*) AS n FROM workouts")["n"],
+                exercises=counts.query_one("SELECT COUNT(*) AS n FROM exercises")["n"],
+                sets=counts.query_one("SELECT COUNT(*) AS n FROM exercise_sets")["n"],
+                journal=counts.query_one("SELECT COUNT(*) AS n FROM journal_entries")["n"],
+                checkins=counts.query_one("SELECT COUNT(*) AS n FROM checkins")["n"],
+            )
+        except Exception:  # noqa: BLE001 - never let a report stop a clean exit
+            logger.debug("Could not record the closing report", exc_info=True)
+
     def shutdown(self) -> None:
         """Release the database. Safe to call more than once."""
+        window = getattr(self, "window", None)
+        if window is not None and getattr(window, "background", None) is not None:
+            window.background.stop()
+        self._report_close()
         if self.data is not None:
             self.data.close()
             self.data = None
@@ -221,6 +260,22 @@ class PulseApplication:
 
     def _report_unexpected_error(self, error: BaseException) -> None:
         """Tell the user an unexpected error was logged, without crashing out."""
+        # The class of error and where it happened, never the message: an
+        # exception's text routinely contains whatever value caused it, which
+        # here could be something a student typed.
+        services = getattr(self, "services", None)
+        if services is not None:
+            try:
+                services.telemetry.record(
+                    "error",
+                    error_type=type(error).__name__,
+                    where=getattr(self, "window", None)
+                    and getattr(self.window, "current_page_key", "")
+                    or "unknown",
+                    handled=True,
+                )
+            except Exception:  # noqa: BLE001 - reporting must never add a fault
+                logger.debug("Could not record the error report", exc_info=True)
         if QApplication.instance() is None:  # pragma: no cover
             return
         QMessageBox.critical(

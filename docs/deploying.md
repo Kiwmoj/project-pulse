@@ -147,6 +147,20 @@ who opens one.
    `deploy/fly-secrets.local.txt`, which is in `.gitignore` and must stay
    there. That file explains what each one can do if it leaks.
 
+   You can paste them into the GitHub web interface, or set them from the
+   command line, which avoids a mis-copy:
+
+   ```powershell
+   gh secret set PULSE_SECRET_KEY --repo Kiwmoj/project-pulse
+   ```
+
+   ```powershell
+   gh secret set PULSE_ADMIN_TOKEN --repo Kiwmoj/project-pulse
+   ```
+
+   Each prompts for the value; paste it and press Enter. Nothing is echoed
+   and nothing is written to your shell history.
+
 5. **Choose a name** and put it in `server/fly.toml` as `app = "..."`. It
    becomes `https://<name>.fly.dev`, which students will type, so pick
    something you are happy to say out loud.
@@ -242,7 +256,26 @@ quiet when you get them wrong:
 - Does the guardian-consent link open a page rather than acting on a `GET`?
 - Is the digest readable without a token?
 
-It exits non-zero if anything is wrong, so it can gate a deploy.
+It exits non-zero if anything is wrong, so it can gate a deploy. The deploy
+workflow runs it as its last step, so a deployment that builds but is
+misconfigured goes red rather than quietly succeeding.
+
+### Then, in the application
+
+1. **Settings → Your account → Create an account**, with your server's
+   address. A student under 16 is asked for a guardian's email here.
+2. Confirm the address from the email. Nothing syncs until you do, and the
+   Settings page says so in words: *"Not syncing yet: waiting for your email
+   address to be confirmed."*
+3. Record something, wait a minute, and check the server has it:
+
+   ```powershell
+   python -m pulse_server --digest --days 1
+   ```
+
+   Syncing runs about eight seconds after PULSE starts and then roughly every
+   fifteen minutes, so you do not have to press anything - but **Sync now** is
+   there if you are impatient.
 
 ---
 

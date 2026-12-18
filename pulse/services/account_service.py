@@ -52,6 +52,15 @@ class SyncReport:
         if self.skipped is None:
             object.__setattr__(self, "skipped", [])
 
+    @property
+    def total(self) -> int:
+        """How many records actually moved, in either direction.
+
+        Zero means a sync happened and changed nothing, which is the normal
+        case and the one the interface should stay quiet about.
+        """
+        return self.sent + self.received + self.removed
+
     def describe(self) -> str:
         if self.message:
             return self.message

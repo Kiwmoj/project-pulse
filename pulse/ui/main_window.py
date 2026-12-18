@@ -8,6 +8,7 @@ new module in a later phase is a new entry in that list plus a page class.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from PySide6.QtCore import QPoint, QRect, QTimer, Qt
@@ -27,6 +28,7 @@ from pulse.core.datetime_utils import today
 from pulse.core.logging_setup import get_logger
 from pulse.services.registry import Services
 from pulse.services.search_service import SearchResult
+from pulse.ui.background import BackgroundWork
 from pulse.ui.navigation import NAV_PAGES, DEFAULT_PAGE_KEY, PageSpec, page_for_key
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.pages.achievements_page import AchievementsPage
@@ -74,6 +76,9 @@ class MainWindow(QMainWindow):
         self._pages: dict[str, BasePage] = {}
         self._fades: dict[str, PageFade] = {}
         self._current_key = DEFAULT_PAGE_KEY
+        # Started once the window is up, not here: building the window should
+        # not be the thing that opens a socket.
+        self._background: BackgroundWork | None = None
         self._last_date = today()
 
         self.setWindowTitle(APP_DISPLAY_NAME)
@@ -248,6 +253,34 @@ class MainWindow(QMainWindow):
             signed_in=signed_in, email=account.email if signed_in else None
         )
 
+    # ------------------------------------------------------------ background
+
+    def start_background_work(self) -> None:
+        """Begin syncing and sending reports on a timer.
+
+        Called after the window is shown. Does nothing at all until this
+        computer has been pointed at a PULSE server.
+        """
+        if self._background is not None:
+            return
+        self._background = BackgroundWork(self._services, parent=self)
+        self._background.finished.connect(self._background_finished)
+        self._background.start()
+
+    @property
+    def background(self) -> BackgroundWork | None:
+        return self._background
+
+    def _background_finished(self, outcome: object) -> None:
+        # The sidebar says where the records are; a sync may have changed the
+        # answer, and a page showing synced records may now be out of date.
+        self._refresh_storage_note()
+        report = getattr(outcome, "report", None)
+        if report is not None and report.total:
+            # Records arrived or went. Whatever is on screen was drawn before
+            # they did.
+            self._reload_current_page()
+
     def navigate(self, page_key: str, *, remember: bool = True) -> None:
         """Show the page for ``page_key``, or the Command Center if unknown."""
         spec = page_for_key(page_key)
@@ -262,11 +295,19 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentWidget(page)
         self._sidebar.set_active(spec.key)
         self._header.set_page(spec)
+        drawing = time.perf_counter()
         page.on_show()
+        drew_in = int((time.perf_counter() - drawing) * 1000)
         if changed:
             self._fades[spec.key].play()
         if remember:
             logger.debug("Navigated to %s", spec.key)
+        # How long a page takes to draw on a real history is the single most
+        # useful number in the digest, and the one nobody reports by hand.
+        # Dropped entirely unless the student has agreed to reporting.
+        telemetry = getattr(self._services, "telemetry", None)
+        if telemetry is not None and changed:
+            telemetry.record("page_viewed", page=spec.key, draw_ms=drew_in)
 
     @property
     def current_page_key(self) -> str:

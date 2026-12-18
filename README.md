@@ -772,6 +772,10 @@ every page, and fails if anything tried to connect.
   student's records on a Pulse server so they can sign in on another computer
   and find their work. Pulse does not need one, nothing is gated behind one,
   and signing out never removes anything from the computer.
+* **Syncing and reporting run on a timer** - about eight seconds after start,
+  then roughly every fifteen minutes - rather than only when a button is
+  pressed. On a computer that has never been pointed at a server the timer
+  finds nothing to do and opens no connection.
 * **There is no default server and no Pulse-operated one.** The address is
   typed in by the student, Pulse only ever talks to that one, and if nobody has
   typed one there is nowhere for anything to go.
@@ -919,6 +923,11 @@ Stated plainly, because a build that hides these is not finished:
   hosted instance, and no plan for one in this repository. Accounts do nothing
   until somebody follows `docs/account-server.md` and stands one up, which is
   a commitment to holding children's data, not a deployment step.
+* **Syncing and reporting have never run against a server on the open
+  internet.** They work end to end against `python -m pulse_server` on a
+  laptop, including the timer that drives them, but no email has been sent
+  through a real provider and no guardian has clicked a consent link in a real
+  inbox.
 * **Syncing resolves conflicts by taking the later edit.** The value that lost
   is kept on the server in `sync_conflicts` rather than discarded, but no
   screen shows it to the student yet: they would have to ask whoever runs the
