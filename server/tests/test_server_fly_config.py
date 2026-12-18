@@ -1,5 +1,11 @@
 """The Fly.io configuration has to agree with the Dockerfile and the server.
 
+Lives with the server's tests, not the desktop application's, and that is not
+filing: it reads pulse_server.app to find the API prefix, which imports
+FastAPI. In tests/ it passed on a machine with every dependency installed and
+failed on a runner that had only installed the desktop ones - a desktop test
+quietly depending on the server's package.
+
 None of this can be caught by running the application: a mount destination
 that does not match PULSE_SERVER_DATA, or an internal port that does not match
 the one the server listens on, produces a deployment that builds, starts, and
@@ -15,9 +21,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-FLY_TOML = ROOT / "server" / "fly.toml"
-DOCKERFILE = ROOT / "server" / "Dockerfile"
+SERVER = Path(__file__).resolve().parents[1]
+FLY_TOML = SERVER / "fly.toml"
+DOCKERFILE = SERVER / "Dockerfile"
 
 
 @pytest.fixture(scope="module")
@@ -70,9 +76,6 @@ class TestTheyAgreeWithEachOther:
         )
 
     def test_the_mount_is_not_a_directory_the_server_refuses(self, fly):
-        import sys
-
-        sys.path.insert(0, str(ROOT / "server"))
         from pulse_server.config import EPHEMERAL_HINTS
 
         destination = fly["mounts"][0]["destination"]
@@ -110,9 +113,6 @@ class TestThingsThatWouldBiteLater:
         assert fly["env"]["PULSE_BEHIND_PROXY"] == "1"
 
     def test_the_health_check_points_at_a_real_endpoint(self, fly):
-        import sys
-
-        sys.path.insert(0, str(ROOT / "server"))
         from pulse_server.app import API
 
         path = fly["http_service"]["checks"][0]["path"]
