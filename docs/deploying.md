@@ -26,51 +26,75 @@ where this failure is visible.
 
 ## Three ways, honestly compared
 
-| | Costs | Disk survives | Public HTTPS | Good for |
+| | Costs | Disk survives | Reachable from | Good for |
 |---|---|---|---|---|
-| **A computer you own + a tunnel** | Free | Yes — it's your disk | Yes, via Cloudflare Tunnel | A school, a club, yourself |
+| **This machine only** | Nothing at all | Yes — it's your disk | This computer | Trying it properly, one person |
+| **A computer you own + a tunnel** | A domain, ~£10/year | Yes — it's your disk | Anywhere, over HTTPS | A school, a club, a family |
 | **Fly.io** | Paid, roughly $5/mo | Yes — a real volume | Yes, built in | Proper hosting without running a machine |
 | **Render / Railway free** | Free | **No** | Yes | Trying it out, nothing more |
 
 ### A. A computer you own (the free one)
 
-Any machine that stays on: an old laptop, a spare desktop, a Raspberry Pi. The
-database is on a disk you can see, back up and carry away, which is also the
-best answer to "where is my child's data".
+Any machine that stays on. The database is on a disk you can see, back up and
+carry away, which is also the best answer to "where is my child's data".
+
+There are two versions of this, and the first needs nothing at all.
+
+#### A1. Just you, on this machine
+
+No account, no card, no domain, no Docker. The server is plain Python and runs
+from this repository:
 
 ```powershell
-cd deploy
+.\deploy\run-local-server.ps1
 ```
 
-```powershell
-cp ../server/.env.example .env
-```
+That reads `%USERPROFILE%\PulseServer\.env`, which holds a real signing key
+generated for this machine, and puts the database beside it. Then in PULSE:
+**Settings → Your account → Create an account**, with `http://127.0.0.1:8000`
+as the address.
 
-Fill in `.env`, then:
+Two things make this work without an email provider:
 
-```powershell
-docker compose up -d
-```
+* **Plain HTTP is allowed, but only on loopback.** `http://127.0.0.1` never
+  reaches a network, so there is nothing between the two ends to intercept and
+  a certificate buys nothing. Point the same server at a LAN address or a
+  public name and it refuses to start without `https://`, because *that*
+  traffic crosses a wire somebody else may be on.
+* **The emails are written to a folder** - `%USERPROFILE%\PulseServer\mail` -
+  as plain text files. Open the newest one and click the link inside. The
+  server refuses this arrangement the moment the address is one other people
+  can reach, because then those emails would land on your disk and reach
+  nobody.
 
-That gives you a server on your own network. For a student to reach it from
-school you need a public HTTPS address, and the free way to get one without
+This is **not** development mode. The signing key is real, the interactive API
+browser is not served, and `/dev/links` - which would let anyone read the
+confirmation tokens - is not there.
+
+What it gives you: the whole account system, working, to try properly. What it
+does not give you: a second computer, because nothing outside this machine can
+reach `127.0.0.1`. For that, carry on.
+
+#### A2. Other computers, over the internet
+
+Same server, plus a public HTTPS address. The free way to get one without
 opening a port on your router is a **Cloudflare Tunnel**:
 
-1. Add a domain to Cloudflare (the free plan is enough), or use one you have.
+1. Add a domain to Cloudflare (the free plan is enough). A domain is the one
+   real cost here - roughly £10 a year - and it is yours rather than rented
+   from a host.
 2. **Zero Trust → Networks → Tunnels → Create a tunnel**, pick *Cloudflared*.
-3. Give it a public hostname — `pulse.yourdomain.example` — pointing at
-   `http://pulse:8000`.
-4. Copy the tunnel token into `.env` as `TUNNEL_TOKEN`.
-5. Set `PULSE_BASE_URL=https://pulse.yourdomain.example`.
-6. `docker compose up -d` again.
+3. Give it a public hostname pointing at `http://localhost:8000`.
+4. Set `PULSE_BASE_URL=https://pulse.yourdomain.example` in the `.env`, and
+   **remove `PULSE_MAIL_DIR`** - other people's confirmation emails have to
+   actually reach them now, so configure SMTP instead.
+5. Restart the server.
 
-The `cloudflared` service in `deploy/docker-compose.yml` does the rest. No
-port forwarding, no static IP, and the certificate is handled for you. Check
-Cloudflare's own limits page before you rely on it for a whole school; the
-free plan is generous but the published numbers move.
+`deploy/docker-compose.yml` runs both the server and the tunnel together if
+you would rather use Docker.
 
 The trade: your machine has to stay on and connected. If it is off, syncing
-fails — which is survivable, because PULSE keeps working on every student's
+fails - which is survivable, because PULSE keeps working on every student's
 own computer and sends what it has when the server comes back.
 
 ### B. Fly.io (the one that is not free but is proper hosting)

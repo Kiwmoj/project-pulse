@@ -112,6 +112,33 @@ def compose(link: LinkRequest, settings: Settings) -> Message:
     raise ValueError(f"No email is written for {link.purpose!r}")
 
 
+class FolderMailer:
+    """Write each message into a folder as a plain text file.
+
+    For a server running on your own machine. The confirmation and consent
+    links are in the file; open it and click. Nothing is sent anywhere, which
+    is why the configuration refuses this for a server other people can reach.
+    """
+
+    def __init__(self, folder, logger) -> None:
+        self._folder = folder
+        self._logger = logger
+
+    def send(self, message: Message) -> None:
+        import datetime
+        import re
+
+        self._folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        slug = re.sub(r"[^a-z0-9]+", "-", message.subject.lower()).strip("-")[:40]
+        path = self._folder / f"{stamp}-{slug}.txt"
+        path.write_text(
+            f"To: {message.to}\nSubject: {message.subject}\n\n{message.body}",
+            encoding="utf-8",
+        )
+        self._logger.info("Email written to %s", path)
+
+
 class LogMailer:
     """Write the message to the log. Development only."""
 
@@ -155,13 +182,17 @@ class SmtpMailer:
 
 
 def build_mailer(settings: Settings, logger) -> Mailer:
-    if settings.can_send_email:
+    if settings.smtp_host and settings.smtp_sender:
         return SmtpMailer(settings, logger)
+    if settings.mail_dir is not None:
+        return FolderMailer(settings.mail_dir, logger)
     if not settings.dev_mode:
         raise RuntimeError(
             "No SMTP host is configured, so this server cannot send the "
             "address-confirmation and guardian-consent emails that accounts "
-            "depend on. Set PULSE_SMTP_HOST and PULSE_SMTP_SENDER, or run "
-            "with PULSE_DEV_MODE=1 to write the emails to the log instead."
+            "depend on.\n\n"
+            "Set PULSE_SMTP_HOST and PULSE_SMTP_SENDER. For a server only you "
+            "use, on 127.0.0.1, set PULSE_MAIL_DIR instead and the emails are "
+            "written there as files you can open."
         )
     return LogMailer(logger)

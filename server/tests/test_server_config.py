@@ -94,3 +94,53 @@ def test_generated_secrets_are_long_and_unique():
     first, second = generate_secret(), generate_secret()
     assert first != second
     assert len(first) >= 32
+
+
+class TestLoopbackIsAllowedWithoutHttps:
+    """A server on your own machine is the one honest exception.
+
+    Traffic to 127.0.0.1 never reaches a network, so there is nothing between
+    the two ends to intercept and insisting on a certificate buys nothing. It
+    is also the only way to run a real, non-development server for yourself
+    without owning a domain - which matters, because the alternative is
+    telling somebody to use development mode, where the signing key is a
+    published constant and the emailed confirmation links are readable over
+    HTTP.
+    """
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://localhost",
+            "http://[::1]:8000",
+        ],
+    )
+    def test_loopback_is_allowed(self, url):
+        settings = load_settings(environ={**GOOD, "PULSE_BASE_URL": url})
+        assert settings.base_url == url
+        assert settings.dev_mode is False
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # Begins with a loopback address but is not one. Matching on the
+            # string rather than the parsed hostname would let this through.
+            "http://127.0.0.1.example.com",
+            "http://localhost.example.com",
+            # A LAN address is not loopback: that traffic crosses a network
+            # somebody else may be on, which is exactly the case where a
+            # password in clear text matters.
+            "http://192.168.1.50:8000",
+            "http://10.0.0.5",
+            "http://pulse.example.com",
+        ],
+    )
+    def test_everything_else_still_needs_https(self, url):
+        with pytest.raises(ConfigError, match="https"):
+            load_settings(environ={**GOOD, "PULSE_BASE_URL": url})
+
+    def test_the_refusal_explains_the_exception(self):
+        with pytest.raises(ConfigError, match="loopback"):
+            load_settings(environ={**GOOD, "PULSE_BASE_URL": "http://pulse.example.com"})

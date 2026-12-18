@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +43,22 @@ def _flag(name: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+#: Addresses where plain HTTP is genuinely safe, because the traffic never
+#: reaches a network. Matched on the parsed hostname, so a name that merely
+#: begins with one of these - http://127.0.0.1.example.com - does not qualify.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_loopback(url: str) -> bool:
+    """Whether a URL points at this machine and nowhere else."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").strip("[]").lower()
+    return parsed.scheme == "http" and host in LOOPBACK_HOSTS
 
 
 def _integer(name: str, default: int) -> int:
@@ -78,10 +95,18 @@ class Settings:
     port: int = 8000
     behind_proxy: bool = False
     allow_ephemeral_storage: bool = False
+    #: Write the emails to this folder instead of sending them. For a server
+    #: on your own machine, where there is nobody to post to but you.
+    mail_dir: Path | None = None
 
     @property
     def can_send_email(self) -> bool:
-        return bool(self.smtp_host and self.smtp_sender)
+        """Whether a confirmation link can reach somebody at all."""
+        return bool(self.smtp_host and self.smtp_sender) or self.mail_dir is not None
+
+    @property
+    def is_loopback(self) -> bool:
+        return _is_loopback(self.base_url)
 
     def link(self, path: str) -> str:
         """Absolute URL for a link that goes out in an email."""
@@ -122,9 +147,32 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
 
         base_url = env.get("PULSE_BASE_URL", "http://127.0.0.1:8000").strip()
         if not dev_mode and not base_url.startswith("https://"):
+            if not _is_loopback(base_url):
+                raise ConfigError(
+                    f"PULSE_BASE_URL is {base_url!r}. Outside development it "
+                    "must be an https:// address: tokens and passwords travel "
+                    "over it.\n\n"
+                    "The exception is the loopback address - http://127.0.0.1 "
+                    "or http://localhost - where the traffic never leaves the "
+                    "machine and there is nothing between the two ends to "
+                    "intercept."
+                )
+
+        # Writing the emails to a folder is a reasonable thing to do for a
+        # server on your own machine: there is nobody to post to but you, and
+        # requiring an SMTP account to use PULSE by yourself is a wall with
+        # nothing behind it. It is not reasonable for a server other people
+        # use, where a confirmation link that lands in a folder on somebody
+        # else's computer reaches nobody - so it is only allowed on loopback.
+        raw_mail_dir = env.get("PULSE_MAIL_DIR", "").strip()
+        mail_dir = Path(raw_mail_dir) if raw_mail_dir else None
+        if mail_dir is not None and not dev_mode and not _is_loopback(base_url):
             raise ConfigError(
-                f"PULSE_BASE_URL is {base_url!r}. Outside development it must "
-                "be an https:// address: tokens and passwords travel over it."
+                f"PULSE_MAIL_DIR is set, but this server answers at "
+                f"{base_url}, which other people can reach. Their "
+                "confirmation and guardian-consent emails would be written to "
+                "a folder on your machine and never arrive.\n\n"
+                "Configure SMTP instead, or drop PULSE_MAIL_DIR."
             )
 
         min_age = _integer("PULSE_MIN_AGE", DEFAULT_MIN_AGE)
@@ -193,6 +241,7 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
             smtp_password=env.get("PULSE_SMTP_PASSWORD") or None,
             smtp_sender=env.get("PULSE_SMTP_SENDER") or None,
             smtp_use_tls=_flag("PULSE_SMTP_TLS", True),
+            mail_dir=mail_dir,
             # Hosts hand the port to the process; almost all of them use PORT,
             # and almost all require binding 0.0.0.0 rather than loopback.
             host=env.get("PULSE_HOST", "127.0.0.1").strip() or "127.0.0.1",

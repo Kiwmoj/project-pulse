@@ -94,7 +94,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  database   : {settings.database_path}")
     print(f"  base url   : {settings.base_url}")
     print(f"  dev mode   : {settings.dev_mode}")
-    print(f"  email      : {'SMTP' if settings.can_send_email else 'written to the log'}")
+    if settings.smtp_host and settings.smtp_sender:
+        how_email_goes = f"SMTP via {settings.smtp_host}"
+    elif settings.mail_dir is not None:
+        how_email_goes = f"written as files to {settings.mail_dir}"
+    else:
+        how_email_goes = "written to the log (development only)"
+    print(f"  email      : {how_email_goes}")
     print(f"  ages       : {settings.min_age}+ to register, "
           f"guardian approval under {settings.consent_age}")
     if settings.allow_ephemeral_storage and not settings.dev_mode:
