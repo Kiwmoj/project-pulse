@@ -34,7 +34,7 @@ from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
 from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
-from pulse.ui.pages import settings_page as settings_page_module
+from pulse.ui.pages.settings import reporting as reporting_module
 from pulse.ui.pages.settings_page import SettingsPage
 from pulse.ui.theme.theme_manager import ThemeManager
 
@@ -198,7 +198,28 @@ def test_module_pages_offer_only_a_real_action(window: MainWindow) -> None:
 
 
 def _control(page: SettingsPage, attribute: str):
-    return getattr(page, attribute)
+    """Find a named control on the Settings page, whichever card owns it.
+
+    Settings is seven cards in seven modules, and which card a control sits on
+    is the page's business rather than a test's. A test that wants the density
+    combo should not have to know it belongs to appearance and not
+    preferences, so this looks on the page and then on each of its cards.
+    """
+    if hasattr(page, attribute):
+        return getattr(page, attribute)
+    cards = (
+        page.appearance_card,
+        page.preferences_card,
+        page.storage_card,
+        page.account_card,
+        page.reporting_card,
+        page.data_card,
+        page.about_card,
+    )
+    for card in cards:
+        if card is not None and hasattr(card, attribute):
+            return getattr(card, attribute)
+    raise AttributeError(f"no card on the Settings page has {attribute}")
 
 
 def test_the_appearance_card_states_the_look_rather_than_offering_one(window: MainWindow, settings: SettingsService) -> None:
@@ -209,7 +230,7 @@ def test_the_appearance_card_states_the_look_rather_than_offering_one(window: Ma
     # One look, so no picker: a control offering a single choice is not a
     # setting. The page says what the look is instead.
     assert not page.findChildren(QComboBox, "ThemeCombo")
-    assert not hasattr(page, "_theme_combo")
+    assert not hasattr(page.appearance_card, "_theme_combo")
 
     words = "\n".join(label.text() for label in page.findChildren(QLabel))
     assert "lime" in words.lower()
@@ -233,7 +254,7 @@ def test_display_name_is_saved_and_reaches_the_dashboard(
 
     edit: QLineEdit = _control(page, "_name_edit")
     edit.setText("Alex Carter")
-    page._save_display_name()  # noqa: SLF001
+    page.preferences_card._save_display_name()  # noqa: SLF001
 
     assert settings.display_name() == "Alex Carter"
     dashboard = window._pages["command_center"]  # noqa: SLF001
@@ -246,7 +267,7 @@ def test_blank_display_name_is_reported_not_saved(window: MainWindow) -> None:
     window.navigate("settings")
     page = window._pages["settings"]  # noqa: SLF001
     _control(page, "_name_edit").setText("   ")
-    page._save_display_name()  # noqa: SLF001
+    page.preferences_card._save_display_name()  # noqa: SLF001
     assert _control(page, "_name_status").text()
 
 
@@ -267,7 +288,7 @@ def test_settings_reports_database_facts(window: MainWindow, context: DataContex
     page = window._pages["settings"]  # noqa: SLF001
     info = context.describe()
     assert info.schema_version == info.target_schema_version
-    assert page._storage_grid.count() > 0  # noqa: SLF001
+    assert page.storage_card._grid.count() > 0  # noqa: SLF001
 
 
 # ------------------------------------------------------------ bootstrap paths
@@ -414,11 +435,11 @@ def test_a_backup_is_written_where_the_student_chose(
     )
     monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
 
-    page._save_backup()  # noqa: SLF001
+    page.data_card.save_backup()  # noqa: SLF001
 
     assert target.exists()
     assert "Evening run" in target.read_text(encoding="utf-8")
-    assert "Backup written to" in page._data_status.text()  # noqa: SLF001
+    assert "Backup written to" in page.data_card._status.text()  # noqa: SLF001
 
 
 def test_cancelling_the_backup_dialog_writes_nothing(
@@ -428,7 +449,7 @@ def test_cancelling_the_backup_dialog_writes_nothing(
     page = _settings_page(window)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: ("", ""))
 
-    page._save_backup()  # noqa: SLF001
+    page.data_card.save_backup()  # noqa: SLF001
 
     assert list(tmp_path.iterdir()) == []
 
@@ -450,11 +471,11 @@ def test_a_restore_asks_first_and_does_nothing_when_the_answer_is_no(
         QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No
     )
 
-    page._restore_backup()  # noqa: SLF001
+    page.data_card.restore_backup()  # noqa: SLF001
 
     titles = [item.title for item in context.activities.list_recent(limit=5)]
     assert titles == ["Added afterwards"]
-    assert page._data_status.text() == "Nothing was restored."  # noqa: SLF001
+    assert page.data_card._status.text() == "Nothing was restored."  # noqa: SLF001
 
 
 def test_a_restore_puts_the_records_back_and_tells_every_page(
@@ -476,12 +497,12 @@ def test_a_restore_puts_the_records_back_and_tells_every_page(
     heard: list[int] = []
     page.data_restored.connect(lambda: heard.append(1))
 
-    page._restore_backup()  # noqa: SLF001
+    page.data_card.restore_backup()  # noqa: SLF001
 
     titles = [item.title for item in context.activities.list_recent(limit=5)]
     assert titles == ["In the backup"]
     assert heard == [1]
-    assert "restored" in page._data_status.text()  # noqa: SLF001
+    assert "restored" in page.data_card._status.text()  # noqa: SLF001
     dashboard = window._pages["command_center"]  # noqa: SLF001
     assert dashboard.snapshot is not None
 
@@ -501,7 +522,7 @@ def test_a_file_that_is_not_a_backup_is_refused_in_words(
         QMessageBox, "warning", lambda _self, _title, text, *a, **k: warned.append(text)
     )
 
-    page._restore_backup()  # noqa: SLF001
+    page.data_card.restore_backup()  # noqa: SLF001
 
     assert warned and "not a Pulse backup" in warned[0]
     assert context.activities.list_recent(limit=5)
@@ -512,21 +533,21 @@ def test_a_table_exports_as_csv_where_the_student_chose(
 ) -> None:
     _record(context)
     page = _settings_page(window)
-    page._fill_tables()  # noqa: SLF001
-    index = page._table_combo.findData("activities")  # noqa: SLF001
+    page.data_card.fill_tables()  # noqa: SLF001
+    index = page.data_card._table_combo.findData("activities")  # noqa: SLF001
     assert index >= 0
-    page._table_combo.setCurrentIndex(index)  # noqa: SLF001
+    page.data_card._table_combo.setCurrentIndex(index)  # noqa: SLF001
     target = tmp_path / "activities.csv"
     monkeypatch.setattr(
         QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), "")
     )
 
-    page._export_table()  # noqa: SLF001
+    page.data_card.export_table()  # noqa: SLF001
 
     rows = target.read_text(encoding="utf-8").splitlines()
     assert rows[0].startswith("id,title,activity_type")
     assert "Evening run" in rows[1]
-    assert "1 row written" in page._data_status.text()  # noqa: SLF001
+    assert "1 row written" in page.data_card._status.text()  # noqa: SLF001
 
 
 def test_the_data_card_says_what_a_backup_is_before_anything_is_clicked(
@@ -550,13 +571,13 @@ def test_deleting_records_asks_first_and_does_nothing_if_refused(
     _record(context)
     page = _settings_page(window)
     monkeypatch.setattr(
-        "pulse.ui.pages.settings_page.confirm", lambda *args, **kwargs: False
+        "pulse.ui.pages.settings.data.confirm", lambda *args, **kwargs: False
     )
 
-    page._delete_data("records")  # noqa: SLF001
+    page.data_card.delete_data("records")  # noqa: SLF001
 
     assert context.db.row_count("activities") == 1
-    assert "Nothing was deleted" in page._data_status.text()  # noqa: SLF001
+    assert "Nothing was deleted" in page.data_card._status.text()  # noqa: SLF001
 
 
 def test_the_question_says_how_much_goes_and_how_to_get_it_back(
@@ -571,8 +592,8 @@ def test_the_question_says_how_much_goes_and_how_to_get_it_back(
         asked["question"] = question
         return False
 
-    monkeypatch.setattr("pulse.ui.pages.settings_page.confirm", _capture)
-    page._delete_data("records")  # noqa: SLF001
+    monkeypatch.setattr("pulse.ui.pages.settings.data.confirm", _capture)
+    page.data_card.delete_data("records")  # noqa: SLF001
 
     assert "record" in asked["question"]
     assert "backup of all of it is written first" in asked["question"]
@@ -585,14 +606,14 @@ def test_deleting_records_writes_a_copy_and_empties_the_pages(
     _record(context)
     page = _settings_page(window)
     monkeypatch.setattr(
-        "pulse.ui.pages.settings_page.confirm", lambda *args, **kwargs: True
+        "pulse.ui.pages.settings.data.confirm", lambda *args, **kwargs: True
     )
     monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
 
-    page._delete_data("records")  # noqa: SLF001
+    page.data_card.delete_data("records")  # noqa: SLF001
 
     assert context.db.row_count("activities") == 0
-    status = page._data_status.text()  # noqa: SLF001
+    status = page.data_card._status.text()  # noqa: SLF001
     assert "Deleted" in status
     copy = Path(status.split("written to ")[1].rstrip("."))
     assert copy.is_file()
@@ -604,13 +625,13 @@ def test_nothing_stored_means_nothing_to_delete(
 ) -> None:
     page = _settings_page(window)
     monkeypatch.setattr(
-        "pulse.ui.pages.settings_page.confirm",
+        "pulse.ui.pages.settings.data.confirm",
         lambda *args, **kwargs: pytest.fail("it must not ask about nothing"),
     )
 
-    page._delete_data("records")  # noqa: SLF001
+    page.data_card.delete_data("records")  # noqa: SLF001
 
-    assert "nothing stored to delete" in page._data_status.text()  # noqa: SLF001
+    assert "nothing stored to delete" in page.data_card._status.text()  # noqa: SLF001
 
 
 def test_pulse_can_be_quit_from_the_keyboard(window: MainWindow) -> None:
@@ -630,7 +651,7 @@ def test_the_account_card_offers_the_values_syncing_replaced(
     """Signed out there is nothing to ask; signed in the button appears."""
     page = _settings_page(window)
 
-    assert page._replaced_button.isHidden() is True  # noqa: SLF001
+    assert page.account_card._replaced_button.isHidden() is True  # noqa: SLF001
 
     # Pretend the student is signed in. The button's own job is to be
     # offered; what it fetches is covered in tests/test_account_service.py.
@@ -645,10 +666,10 @@ def test_the_account_card_offers_the_values_syncing_replaced(
             "last_sync_at": "2026-03-04 18:00",
         },
     )
-    page._refresh_account()  # noqa: SLF001
+    page.account_card.refresh()  # noqa: SLF001
 
-    assert page._replaced_button.isHidden() is False  # noqa: SLF001
-    assert page._replaced_button.text() == "Earlier versions kept on the server"  # noqa: SLF001
+    assert page.account_card._replaced_button.isHidden() is False  # noqa: SLF001
+    assert page.account_card._replaced_button.text() == "Earlier versions kept on the server"  # noqa: SLF001
 
 
 def test_every_key_pulse_listens_for_is_in_the_shortcut_sheet(
@@ -746,13 +767,13 @@ def test_feedback_with_no_account_says_where_it_would_go(
     page = _settings_page(window)
     opened = []
     monkeypatch.setattr(
-        settings_page_module, "FeedbackDialog", lambda *a, **k: opened.append(a)
+        reporting_module, "FeedbackDialog", lambda *a, **k: opened.append(a)
     )
 
-    page._open_feedback()  # noqa: SLF001
+    page.reporting_card.open_feedback()  # noqa: SLF001
 
     assert opened == []
-    assert "has no account" in page._reporting_status.text()  # noqa: SLF001
+    assert "has no account" in page.reporting_card._status.text()  # noqa: SLF001
 
 
 def test_erasing_reports_with_no_account_says_there_are_none(
@@ -760,6 +781,62 @@ def test_erasing_reports_with_no_account_says_there_are_none(
 ) -> None:
     page = _settings_page(window)
 
-    page._forget_reports()  # noqa: SLF001
+    page.reporting_card.forget_reports()  # noqa: SLF001
 
-    assert "no server holding anything" in page._reporting_status.text()  # noqa: SLF001
+    assert "no server holding anything" in page.reporting_card._status.text()  # noqa: SLF001
+
+
+# ------------------------------------------- the cards stand on their own
+
+
+def test_every_settings_card_builds_without_the_page(
+    qt_app, context: DataContext, settings: SettingsService
+) -> None:
+    """The point of seven modules: no card needs the page, or the others.
+
+    Settings was one 1,300-line class, so a card could quietly start reading
+    another card's widgets and nothing would complain. Building each one with
+    only the services it asks for is what stops that coming back - a card that
+    reaches for a sibling cannot be constructed here.
+    """
+    from pulse.services.backup_service import BackupService
+    from pulse.services.registry import Services
+    from pulse.ui.pages.settings import (
+        AboutCard,
+        AccountCard,
+        AppearanceCard,
+        DataCard,
+        PreferencesCard,
+        ReportingCard,
+        StorageCard,
+    )
+    from pulse.ui.theme.theme_manager import ThemeManager
+
+    theme = ThemeManager(qt_app, settings)
+    theme.apply()
+    services = Services.build(context, settings)
+
+    built = [
+        AppearanceCard(theme),
+        PreferencesCard(theme, settings),
+        StorageCard(theme, context),
+        AccountCard(theme, services.accounts),
+        ReportingCard(theme, services.telemetry, accounts=services.accounts),
+        DataCard(theme, BackupService(context)),
+        AboutCard(theme),
+    ]
+    assert all(card is not None for card in built)
+    for card in built:
+        card.deleteLater()
+
+
+def test_the_page_holds_every_card_it_builds(window: MainWindow) -> None:
+    """Named attributes, so the shell and the tests do not grope for them."""
+    page = _settings_page(window)
+    assert page.appearance_card is not None
+    assert page.preferences_card is not None
+    assert page.storage_card is not None
+    assert page.account_card is not None
+    assert page.reporting_card is not None
+    assert page.data_card is not None
+    assert page.about_card is not None
