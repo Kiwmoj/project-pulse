@@ -85,6 +85,11 @@ class Settings:
     consent_age: int
     registration_open: bool
     accept_telemetry: bool
+    #: Whether to serve the phone web client at /app. On by default: a
+    #: server with no client is of no use to a student with a phone. Turn
+    #: it off where the server is meant to answer the desktop application
+    #: and nothing else, which is one fewer sign-in form on the open web.
+    serve_web_app: bool
     smtp_host: str | None
     smtp_port: int
     smtp_user: str | None
@@ -263,6 +268,7 @@ def load_settings(*, environ: dict[str, str] | None = None) -> Settings:
             consent_age=consent_age,
             registration_open=_flag("PULSE_REGISTRATION_OPEN", True),
             accept_telemetry=_flag("PULSE_ACCEPT_TELEMETRY", True),
+            serve_web_app=_flag("PULSE_WEB_APP", True),
             smtp_host=env.get("PULSE_SMTP_HOST") or None,
             smtp_port=_integer("PULSE_SMTP_PORT", 587),
             smtp_user=env.get("PULSE_SMTP_USER") or None,

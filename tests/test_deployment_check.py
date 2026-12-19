@@ -38,8 +38,15 @@ HEALTHY = {
 }
 
 
+STRICT_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; form-action 'none'"
+)
+
+
 def server(
-    *, health=None, docs=404, dev=404, digest=403, consent=200, response_headers=None
+    *, health=None, docs=404, dev=404, digest=403, consent=200, response_headers=None,
+    app=200, app_csp=STRICT_CSP,
 ):
     """A fake server that answers however the test needs it to."""
 
@@ -58,6 +65,10 @@ def server(
             return digest, {"installs_seen": 2, "feedback_waiting": 1}, {}
         if "/guardian-consent" in url:
             return consent, None, {}
+        if url.endswith("/app"):
+            return app, None, (
+                {"Content-Security-Policy": app_csp} if app_csp else {}
+            )
         return 404, None, {}
 
     return fetch
@@ -125,3 +136,29 @@ class TestExitCode:
             check_deployment, "check", lambda *a, **k: check_deployment.Result(passed=["fine"])
         )
         assert check_deployment.main(["https://pulse.example.com"]) == 0
+
+
+class TestThePhonePage:
+    """Served, strict, or honestly absent - but never quietly wrong."""
+
+    def test_a_strict_page_passes(self):
+        assert any("phone page" in line for line in run().passed)
+
+    def test_no_page_is_a_note_not_a_failure(self):
+        """PULSE_WEB_APP=0 is a choice, not a mistake."""
+        result = run(app=404)
+        assert not result.failures
+        assert any("/app" in line for line in result.warnings)
+
+    def test_inline_script_on_it_is_a_failure(self):
+        """That page holds a signed-in student's token."""
+        result = run(app_csp="default-src 'self'; script-src 'self' 'unsafe-inline'")
+        assert any("inline script" in line for line in result.failures)
+
+    def test_no_policy_at_all_is_noted(self):
+        result = run(app_csp="")
+        assert any("no Content-Security-Policy" in line for line in result.warnings)
+
+    def test_anything_else_is_noted(self):
+        result = run(app=500)
+        assert any("/app answered 500" in line for line in result.warnings)

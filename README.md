@@ -37,6 +37,7 @@ Full instructions, including how to build the executable: **[docs/installation.m
 A guide to using Pulse: **[docs/user-guide.md](docs/user-guide.md)**.
 Putting it on the Microsoft Store: **[docs/microsoft-store.md](docs/microsoft-store.md)**.
 Putting it on the Mac App Store: **[docs/mac-app-store.md](docs/mac-app-store.md)**.
+On a phone: **[docs/phone.md](docs/phone.md)** - a companion web page, not an app.
 
 ### From a build
 
@@ -857,6 +858,10 @@ side is a commitment rather than a setup step.
   the thing that decides everything: most free hosting tiers no longer give you
   a disk that survives a redeploy, and a SQLite database on one of those is not
   storage.
+* **[docs/phone.md](docs/phone.md)** - the web page the server hands out at
+  `/app`. It reads what has been synced and adds an activity or a journal
+  entry; everything else is on the desktop. There is no PULSE app for a phone
+  and this is not one.
 
 To try it on your own machine:
 

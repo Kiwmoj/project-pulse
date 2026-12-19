@@ -355,6 +355,22 @@ misconfigured goes red rather than quietly succeeding.
    fifteen minutes, so you do not have to press anything - but **Sync now** is
    there if you are impatient.
 
+### And on a phone
+
+Once the server is up, open **`https://your-address/app`** on a phone and sign
+in with the account you just made. That is the whole of the phone version: a
+page the server hands out, described in [phone.md](phone.md). It reads what
+has been synced and adds an activity or a journal entry; everything else is on
+the desktop.
+
+Two things to know before you hand the address to anybody:
+
+* **Accounts cannot be made from the phone.** The page has no sign-up and no
+  password reset, because both need email it cannot send on its own. Students
+  make the account in the desktop application first.
+* **It is one more sign-in form on the open web.** Set `PULSE_WEB_APP=0` on a
+  server that only ever answers the desktop application.
+
 ---
 
 ## Backing it up

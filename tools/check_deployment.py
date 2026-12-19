@@ -164,6 +164,33 @@ def check(base: str, admin_token: str | None, *, fetcher=fetch) -> Result:
     if parsed.scheme == "https" and "strict-transport-security" not in lowered:
         result.warn("No Strict-Transport-Security header.")
 
+    # ------------------------------------------------------- the phone page
+    app_status, _, app_headers = fetcher(f"{base}/app")
+    if app_status == 200:
+        policy = {k.lower(): v for k, v in app_headers.items()}.get(
+            "content-security-policy", ""
+        )
+        if not policy:
+            result.warn(
+                "The phone page at /app is served with no Content-Security-"
+                "Policy. It should have one."
+            )
+        elif "unsafe-inline" in policy or "unsafe-eval" in policy:
+            result.fail(
+                "The phone page at /app allows inline script. Anything "
+                "injected into that page runs with a signed-in student's "
+                "token."
+            )
+        else:
+            result.ok("The phone page is served at /app, with a strict policy.")
+    elif app_status == 404:
+        result.warn(
+            "No phone page at /app (PULSE_WEB_APP=0). Students can still use "
+            "the desktop application."
+        )
+    else:
+        result.warn(f"/app answered {app_status}; expected a page or a 404.")
+
     # ---------------------------------------------- the links must not act
     page_status, _, _ = fetcher(f"{base}/guardian-consent?token=not-a-real-token")
     if page_status == 200:

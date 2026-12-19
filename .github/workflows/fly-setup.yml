@@ -69,10 +69,18 @@ jobs:
           PULSE_ADMIN_TOKEN: ${{ secrets.PULSE_ADMIN_TOKEN }}
           PULSE_SMTP_HOST: ${{ secrets.PULSE_SMTP_HOST }}
           PULSE_SMTP_SENDER: ${{ secrets.PULSE_SMTP_SENDER }}
+          # Checked too, though the server starts without them. Every provider
+          # worth using needs a username and a password, and leaving them out
+          # fails late and quietly: setup succeeds, the deploy succeeds, the
+          # server answers - and then the first confirmation email is refused
+          # at the door by the provider.
+          PULSE_SMTP_USER: ${{ secrets.PULSE_SMTP_USER }}
+          PULSE_SMTP_PASSWORD: ${{ secrets.PULSE_SMTP_PASSWORD }}
         run: |
           missing=""
           for name in FLY_API_TOKEN PULSE_SECRET_KEY PULSE_ADMIN_TOKEN \
-                      PULSE_SMTP_HOST PULSE_SMTP_SENDER; do
+                      PULSE_SMTP_HOST PULSE_SMTP_SENDER \
+                      PULSE_SMTP_USER PULSE_SMTP_PASSWORD; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then

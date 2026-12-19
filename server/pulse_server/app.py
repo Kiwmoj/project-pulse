@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import urllib.parse
 
-from pulse_server import __version__, google_auth, security
+from pulse_server import __version__, google_auth, security, webapp
 from pulse_server.accounts import Accounts, LinkRequest
 from pulse_server.config import Settings, load_settings
 from pulse_server.errors import (
@@ -839,5 +839,13 @@ you can withdraw approval later.</p>
         def dev_links() -> dict[str, Any]:
             """The links that would have been emailed. Development only."""
             return {"links": app.state.sent_links[-50:]}
+
+    # --------------------------------------------------- the phone client
+    #
+    # Last, so a static route can never shadow an API one. It adds no
+    # endpoint of its own: the client signs in and syncs through the same
+    # endpoints the desktop application uses.
+    if config.serve_web_app:
+        webapp.install(app)
 
     return app
