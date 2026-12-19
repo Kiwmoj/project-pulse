@@ -110,6 +110,17 @@ def test_syncing_while_signed_out_opens_no_connection(
     assert "Not signed in" in report.describe()
 
 
+def test_asking_for_replaced_values_while_signed_out_opens_no_connection(
+    no_network, context: DataContext, settings: SettingsService
+) -> None:
+    """The values syncing replaced live on a server, so there is none to ask."""
+    from pulse.services.remote import NotSignedIn
+
+    services = Services.build(context, settings)
+    with pytest.raises(NotSignedIn):
+        services.accounts.replaced_values()
+
+
 def test_there_is_no_server_address_until_one_is_typed(
     context: DataContext, settings: SettingsService
 ) -> None:

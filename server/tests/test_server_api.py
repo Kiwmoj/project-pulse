@@ -228,6 +228,77 @@ class TestSync:
         summary = client.get(f"{API}/sync/summary", headers=auth).json()
         assert summary["records"] == 2 and summary["by_kind"] == {"activity": 2}
 
+    def test_a_replaced_value_can_be_read_back_over_http(self, client, verified):
+        """The route PULSE calls to show a student what syncing replaced."""
+        auth = bearer(verified)
+        client.post(
+            f"{API}/sync/push",
+            json={"records": self.RECORDS, "device_label": "School computer"},
+            headers=auth,
+        )
+        # An older edit of the same record, from a different computer. It
+        # loses, and the server keeps it rather than dropping it.
+        client.post(
+            f"{API}/sync/push",
+            json={
+                "records": [
+                    {
+                        "kind": "activity",
+                        "uuid": "u1",
+                        "payload": {"km": 4},
+                        "updated_at": "2026-11-30T09:00:00",
+                    }
+                ],
+                "device_label": "Home computer",
+            },
+            headers=auth,
+        )
+
+        response = client.get(f"{API}/sync/conflicts", headers=auth)
+
+        assert response.status_code == 200
+        kept = response.json()["conflicts"]
+        assert len(kept) == 1
+        assert kept[0]["uuid"] == "u1"
+        assert kept[0]["payload"] == {"km": 4}
+        assert kept[0]["device"] == "Home computer"
+        assert kept[0]["reason"] == "older"
+
+    def test_replaced_values_need_a_token_like_everything_else(self, client):
+        assert client.get(f"{API}/sync/conflicts").status_code == 401
+
+    def test_one_account_cannot_read_anothers_replaced_values(
+        self, client, verified, this_year
+    ):
+        auth = bearer(verified)
+        client.post(
+            f"{API}/sync/push",
+            json={"records": self.RECORDS, "device_label": "School computer"},
+            headers=auth,
+        )
+        client.post(
+            f"{API}/sync/push",
+            json={
+                "records": [
+                    {
+                        "kind": "activity",
+                        "uuid": "u1",
+                        "payload": {"km": 4},
+                        "updated_at": "2026-11-30T09:00:00",
+                    }
+                ],
+                "device_label": "Home computer",
+            },
+            headers=auth,
+        )
+        other = register(client, email="nosy@school.test", year=this_year).json()
+        token = links(client, "verify_email", "nosy@school.test")[-1]["token"]
+        client.post("/verify-email", data={"token": token})
+
+        seen = client.get(f"{API}/sync/conflicts", headers=bearer(other)).json()
+
+        assert seen["conflicts"] == []
+
     def test_one_account_cannot_read_another(self, client, verified, this_year):
         client.post(f"{API}/sync/push", json={"records": self.RECORDS}, headers=bearer(verified))
         other = register(client, email="other@school.test", year=this_year).json()

@@ -30,6 +30,8 @@ class FakeRemote:
         self.logged_out: list[str] = []
         self.page_size: int | None = None
         """Records per pull. ``None`` sends everything in one page."""
+        self.kept: list[dict] = []
+        """Values the server held on to after losing a conflict."""
 
     # -- helpers the service calls -------------------------------------
     def _maybe_fail(self) -> None:
@@ -117,6 +119,11 @@ class FakeRemote:
         """Put a record on the server at the revision the test chooses."""
         self.rows[(record["kind"], record["uuid"])] = record
         self.revision = max(self.revision, record["revision"])
+
+    def conflicts(self, token, *, limit=100):
+        self.calls.append("conflicts")
+        self._maybe_fail()
+        return {"conflicts": self.kept[:limit]}
 
 
 @pytest.fixture
@@ -697,3 +704,157 @@ class TestComingBackForThemAfterAnUpdate:
 
         assert later.unreadable == 1
         assert "left on the server" in later.describe()
+
+
+class TestTheValuesSyncingReplaced:
+    """A losing edit is kept on the server; this is how it reaches the student.
+
+    The server has stored these since syncing was written. Until the student
+    could read them, "kept" and "discarded" were the same thing from where
+    they were sitting, which is the fault these cover.
+    """
+
+    def a_conflict(self, **changes) -> dict:
+        row = {
+            "id": 1,
+            "kind": "journal_entry",
+            "uuid": "entry-1",
+            "payload": {
+                "id": 7,
+                "sync_uuid": "entry-1",
+                "entry_date": "2026-03-04",
+                "title": "Tuesday",
+                "body": "What the school computer had",
+                "mood": None,
+                "private": True,
+            },
+            "updated_at": "2026-03-04 18:02:00",
+            "device": "School computer",
+            "lost_at": "2026-03-05 08:11:00",
+            "reason": "overwritten",
+        }
+        row.update(changes)
+        return row
+
+    def test_nothing_replaced_is_an_empty_list_not_an_error(self, service):
+        accounts, _, _ = signed_in(service)
+        assert accounts.replaced_values() == []
+
+    def test_a_replaced_value_arrives_with_its_fields(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict()]
+
+        found = accounts.replaced_values()
+
+        assert len(found) == 1
+        kept = found[0]
+        assert kept.what == "Journal entry"
+        assert kept.device == "School computer"
+        assert ("Title", "Tuesday") in kept.fields
+        assert ("Body", "What the school computer had") in kept.fields
+
+    def test_plumbing_and_empty_columns_are_left_out(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict()]
+
+        shown = dict(accounts.replaced_values()[0].fields)
+
+        # A row id means nothing to a student, and a column holding nothing
+        # pushes the ones that say something off the bottom.
+        assert "Id" not in shown
+        assert "Sync uuid" not in shown
+        assert "Mood" not in shown
+
+    def test_a_true_column_reads_as_yes(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict()]
+        assert dict(accounts.replaced_values()[0].fields)["Private"] == "yes"
+
+    def test_a_lost_deletion_says_so_rather_than_showing_nothing(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict(payload=None, reason="older")]
+
+        kept = accounts.replaced_values()[0]
+
+        assert kept.was_a_deletion is True
+        assert kept.fields == ()
+
+    def test_a_record_with_only_plumbing_is_not_called_a_deletion(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict(payload={"id": 7, "sync_uuid": "entry-1"})]
+
+        kept = accounts.replaced_values()[0]
+
+        # Nothing to show, but it was not deleted. Saying it was would be a
+        # confident wrong sentence about the student's own records.
+        assert kept.fields == ()
+        assert kept.was_a_deletion is False
+
+    def test_each_reason_gets_its_own_sentence(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [
+            self.a_conflict(reason="overwritten"),
+            self.a_conflict(id=2, uuid="entry-2", reason="older"),
+        ]
+
+        first, second = accounts.replaced_values()
+
+        assert "replaced it" in first.describe()
+        assert "after a newer edit" in second.describe()
+        for line in (first.describe(), second.describe()):
+            assert "School computer" in line
+
+    def test_a_kind_from_a_newer_pulse_still_reads(self, service):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [self.a_conflict(kind="sleep_log")]
+
+        # Not a crash and not a raw "sleep_log": a newer PULSE inventing a
+        # record kind must not make this screen unreadable.
+        assert accounts.replaced_values()[0].what == "Sleep log"
+
+    def test_asking_while_signed_out_refuses_rather_than_guessing(self, service):
+        accounts, _, _ = service
+        with pytest.raises(NotSignedIn):
+            accounts.replaced_values()
+
+    def test_a_flag_reads_as_yes_or_no_rather_than_one_or_zero(self, service):
+        accounts, remote, _ = signed_in(service)
+        payload = {
+            "sync_uuid": "entry-1",
+            "entry_date": "2026-03-04",
+            "body": "What the school computer had",
+            "is_milestone": 0,
+            "mood": 0,
+        }
+        remote.kept = [self.a_conflict(payload=payload)]
+
+        shown = dict(accounts.replaced_values()[0].fields)
+
+        # SQLite has no boolean type, so a flag arrives as 0. The model says
+        # which columns are flags; mood is not one, and a mood of 0 must not
+        # be turned into "no".
+        assert shown["Is milestone"] == "no"
+        assert shown["Mood"] == "0"
+
+    def test_a_flag_on_an_unknown_kind_is_left_alone_rather_than_guessed(
+        self, service
+    ):
+        accounts, remote, _ = signed_in(service)
+        remote.kept = [
+            self.a_conflict(
+                kind="sleep_log", payload={"hours": 7, "woke_rested": 0}
+            )
+        ]
+
+        shown = dict(accounts.replaced_values()[0].fields)
+
+        # No model, so nothing knows this is a flag. Showing the stored value
+        # is honest; calling it "no" would be inventing a reading.
+        assert shown["Woke rested"] == "0"
+
+    def test_every_syncing_kind_has_a_name_a_student_can_read(self):
+        from pulse.data.sync_schema import SYNC_TABLES
+        from pulse.services.account_service import KIND_NAMES
+
+        missing = [spec.kind for spec in SYNC_TABLES if spec.kind not in KIND_NAMES]
+        assert missing == [], f"kinds with no readable name: {missing}"

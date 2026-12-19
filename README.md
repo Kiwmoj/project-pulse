@@ -108,9 +108,11 @@ folder. Setting the `PULSE_DATA_DIR` environment variable moves everything.
 * Frameless window with a custom header, own minimise / maximise / close
   controls, drag-to-move and edge resizing handed to Windows itself
   (`startSystemMove` / `startSystemResize`), so snapping behaves natively.
-* Persistent sidebar navigation across eight pages, with `Ctrl+1`…`Ctrl+8`
-  shortcuts, `F5` to reload the current page and `Ctrl+K` for search. Pages
-  fade in over 130 ms; the incoming page is interactive throughout.
+* Persistent sidebar navigation across ten pages, with `Ctrl+1`…`Ctrl+9`
+  shortcuts - Settings is tenth and has no number, because `Ctrl+0` means
+  "reset zoom" nearly everywhere else - plus `F5` to reload the current page,
+  `Ctrl+K` for search and `F1` for the list of all of them. Pages fade in over
+  130 ms; the incoming page is interactive throughout.
 * Global search in the header over activities, the timetable and training
   plans, with keyboard selection. It searches the tables that hold records
   today and does not pretend to search the modules that store nothing yet.
@@ -940,10 +942,13 @@ Stated plainly, because a build that hides these is not finished:
   outcome rather than the crash, but it is still a record the student cannot
   see here until Pulse is updated, and the column itself is still unconstrained.
 * **Syncing resolves conflicts by taking the later edit.** The value that lost
-  is kept on the server in `sync_conflicts` rather than discarded, but no
-  screen shows it to the student yet: they would have to ask whoever runs the
-  server. Two computers editing the same record, offline, is therefore quiet
-  rather than silent.
+  is kept on the server in `sync_conflicts` rather than discarded, and
+  **Settings -> Your account -> Earlier versions kept on the server** lists
+  them: what kind of record, which computer wrote it, when, and what it said.
+  The list is read-only. Putting an earlier value back is a second edit, and
+  the student makes it themselves on the screen that owns the record, where
+  they can see what it would replace. What is still missing is any *notice*:
+  nothing tells them a value was replaced, so they only find out by looking.
 * **A record whose parent has not arrived waits.** Pulling a logged set before
   its activity leaves the set unapplied rather than attached to whatever row
   holds that id locally. Records skipped this way are retried once every page

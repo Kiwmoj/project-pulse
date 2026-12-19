@@ -88,19 +88,23 @@ Then complete the listing in App Store Connect:
 | --- | --- |
 | **Category** | Health & Fitness. |
 | **Age rating** | 4+. No violence, no purchases, no user-generated content shared anywhere, no gambling. |
-| **Privacy - data collection** | **"Data Not Collected"** for every category. Pulse has no network code at all and no analytics: nothing leaves the Mac. |
-| **Privacy policy URL** | Required even when nothing is collected. A page saying so is enough - the Privacy section of this repository's README can be published as one. |
+| **Privacy - data collection** | Not "Data Not Collected" any more, and answering it that way would be a false declaration. With no account and reporting off nothing leaves the Mac, but the app can do both, so declare what they send: **Contact Info -> Email Address** and **User Content** (the records themselves), used for *App Functionality* and linked to the account, for the optional account; **Diagnostics** and **Usage Data**, used for *Analytics*, not linked to identity, for the usage report. Declare nothing for tracking: there is none. |
+| **Privacy policy URL** | Required. Publish `docs/privacy.md`, which covers the account and the usage report; the README's Privacy section alone is no longer the whole story. |
 | **Screenshots** | 1280×800 or 1440×900, at least one. `docs/screenshots/` holds eight from the Windows build; Apple expects a Mac, so retake them there with ⇧⌘4 then Space once it runs. |
 | **Description, keywords, support URL** | Yours to write. The repository's README is a reasonable source for the description; the support URL can be the GitHub issues page. |
-| **Export compliance** | The build already declares `ITSAppUsesNonExemptEncryption = false`, so this is not asked at each upload. Pulse uses no encryption. |
-| **Sign-in information** | Leave empty: there is no account to sign in to. Say so in the review notes. |
+| **Export compliance** | The build already declares `ITSAppUsesNonExemptEncryption = false`, so this is not asked at each upload. Pulse implements no encryption of its own: syncing uses HTTPS through the operating system's own stack, which is the standard exemption that declaration rests on. |
+| **Sign-in information** | Pulse has an optional account, but nobody runs a PULSE server, so there is no demo account to hand over. Say exactly that in the review notes: every feature except syncing works signed out, and the reviewer should test it that way unless you have stood a server up from `docs/account-server.md`. |
 
 **Review notes worth writing**, because they answer what a reviewer will
-otherwise ask: *Pulse stores everything in a local SQLite database inside
-its sandbox container. It has no accounts, makes no network connections,
-and shows no advertising. Backups and CSV exports are written only to a file
-the person chooses in the save panel, which is what the user-selected-files
-entitlement is for.*
+otherwise ask: *Pulse stores everything in a local SQLite database inside its
+sandbox container and works fully without an account. It shows no
+advertising. The `network.client` entitlement is for two optional things,
+both off on a fresh install: an account, which copies records to a PULSE
+server whose address the student types in - there is no default server - and
+a usage report, offered in a dialog that lists what it sends. Outgoing only:
+there is no `network.server` entitlement. Backups and CSV exports are written
+only to a file the person chooses in the save panel, which is what the
+user-selected-files entitlement is for.*
 
 ---
 

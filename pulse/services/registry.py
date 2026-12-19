@@ -41,7 +41,7 @@ def device_label() -> str:
     """A name for this computer, for the account's list of signed-in devices.
 
     Deliberately *not* the machine's hostname. Hostnames carry names -
-    "surya-PC", "SCHOOL-LAB-12" - and sending one would put the student's name,
+    "ALEX-LAPTOP", "SCHOOL-LAB-12" - and sending one would put the student's name,
     or their school's, on a server that has no use for either. This project's
     rule is no unnecessary personal data, and a hostname is unnecessary: what
     the list has to answer is "which of my computers is this", and the kind of

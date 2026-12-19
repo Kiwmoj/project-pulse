@@ -90,17 +90,26 @@ Packages**, then fill in the rest:
 | --- | --- |
 | **Category** | Health & fitness. |
 | **Age rating** | Answer the IARC questionnaire honestly and it comes out at the lowest rating: no violence, no purchases, no chat, no gambling, no shared user content, no advertising. |
-| **Privacy policy URL** | Required for any app that handles personal information. Pulse keeps what the student types on their own machine and sends nothing anywhere - a one-page statement saying that satisfies it, and the Privacy section of the README can be published as one. |
+| **Privacy policy URL** | Required for any app that handles personal information, and Pulse now does: the optional account sends records to a PULSE server, and usage reports go to the same one. `docs/privacy.md` is written to be published as this page - do not publish a statement saying nothing leaves the machine, because with an account that is not true. |
 | **Screenshots** | At least one, 1366×768 or larger. `docs/screenshots/` holds eight at 2160×1350, taken from the running application on demo records - usable as they are. |
 | **Description, features, support contact** | Yours to write; the README is a fair source. |
 | **Markets and price** | Free, all markets, unless you choose otherwise. |
 | **Accessibility declaration** | Only claim it after testing with a screen reader - Pulse has not been tested with one. |
 
 **Notes for certification**, because they answer what a tester will
-otherwise query: *Pulse stores everything in one local SQLite database. It
-has no accounts, makes no network connections and contains no advertising
-or analytics. Backups and CSV exports are written only to a file the person
-chooses in the save dialog.*
+otherwise query: *Pulse stores everything in one local SQLite database and
+works fully without an account. It contains no advertising. The
+`internetClient` capability is there for two optional things, both off on a
+fresh install: an account, which copies records to a PULSE server whose
+address the student types in - there is no default server, and no server is
+run by us - and a usage report, which is offered in a dialog that says what
+it sends before anything is sent. Signing out or switching reporting off
+stops the connections. Backups and CSV exports are written only to a file the
+person chooses in the save dialog.*
+
+A tester who signs in will find no server to sign in to, because nobody is
+running one. Say so in the notes and give them a build with the capability
+removed, or stand one up from `docs/account-server.md` for the review.
 
 ---
 

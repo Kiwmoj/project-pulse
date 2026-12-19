@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from pulse.core.logging_setup import get_logger
+from pulse.data.sync_schema import SYNC_TABLES
 from pulse.services.remote import NotSignedIn, RemoteClient, RemoteError
 from pulse.services.sync_service import ApplyResult, SyncAccount, SyncService
 
@@ -33,6 +34,82 @@ EXPIRY_MARGIN = timedelta(seconds=60)
 #: Most records to move in one sync, so a first sync of a long history makes
 #: visible progress instead of one request that might time out.
 ROUNDS = 20
+
+#: What each record kind is called when it is shown to a student. A kind the
+#: map does not know - one a newer PULSE invented - falls back to its own name
+#: with the underscores taken out, which reads well enough and is honest.
+KIND_NAMES: dict[str, str] = {
+    "profile": "Profile",
+    "exercise": "Exercise",
+    "workout": "Training plan",
+    "workout_exercise": "Exercise in a plan",
+    "activity": "Activity",
+    "exercise_set": "Logged set",
+    "schedule_block": "Timetable entry",
+    "assessment": "Assessment",
+    "focus_session": "Focus session",
+    "checkin": "Recovery check-in",
+    "journal_entry": "Journal entry",
+    "journal_tag": "Journal tag",
+    "quest": "Quest",
+    "quest_progress": "Quest step",
+    "xp_event": "XP entry",
+    "achievement": "Achievement",
+}
+
+#: Columns that mean nothing to a student: plumbing, not content.
+PLUMBING = frozenset({"id", "sync_uuid", "sync_updated_at", "created_at", "updated_at"})
+
+#: The model behind each kind, for reading a raw row back as a person would.
+MODELS_BY_KIND = {
+    spec.kind: spec.model for spec in SYNC_TABLES if spec.model is not None
+}
+
+
+def kind_name(kind: str) -> str:
+    """The readable name for a record kind."""
+    return KIND_NAMES.get(kind) or kind.replace("_", " ").capitalize()
+
+
+@dataclass(frozen=True, slots=True)
+class ReplacedValue:
+    """A value syncing did not keep, which the server held on to anyway.
+
+    Two computers editing the same record while offline means one edit has to
+    lose. PULSE keeps the later one. The earlier one is not discarded - the
+    server stores it - but until something shows it, "kept" and "thrown away"
+    look identical to the student, which is the thing this exists to fix.
+    """
+
+    kind: str
+    uuid: str
+    device: str
+    edited_at: str
+    replaced_at: str
+    reason: str
+    fields: tuple[tuple[str, str], ...]
+    was_a_deletion: bool = False
+    """The losing edit deleted the record, so there are no values to show.
+
+    Stored rather than inferred from an empty ``fields``. A deletion arrives
+    as no payload at all, but so would a record whose every column happened to
+    be plumbing or blank, and telling a student their record "was deleted on
+    that computer" when it was not is exactly the kind of confident wrong
+    sentence this screen exists to avoid.
+    """
+
+    @property
+    def what(self) -> str:
+        return kind_name(self.kind)
+
+    def describe(self) -> str:
+        """One line saying whose edit this was and what happened to it."""
+        where = self.device or "another computer"
+        if self.reason == "older":
+            tail = "it reached the server after a newer edit, so it was not kept"
+        else:
+            tail = "a later edit from somewhere else replaced it"
+        return f"Edited on {where} at {self.edited_at} - {tail}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +416,37 @@ class AccountService:
         self._sync.sign_out()
         return answer
 
+    # ---------------------------------------------------- replaced values
+
+    def replaced_values(self, *, limit: int = 100) -> list[ReplacedValue]:
+        """Edits that lost a conflict, which the server kept rather than drop.
+
+        Reading this needs the network: the losing values live on the server,
+        not here, because the computer that holds them is by definition not
+        this one. The interface runs it on a worker thread like every other
+        call in this class.
+        """
+        answer = self._client().conflicts(self.access_token(), limit=limit)
+        found: list[ReplacedValue] = []
+        for row in answer.get("conflicts") or []:
+            if not isinstance(row, dict):
+                continue
+            found.append(
+                ReplacedValue(
+                    kind=str(row.get("kind") or ""),
+                    uuid=str(row.get("uuid") or ""),
+                    device=str(row.get("device") or ""),
+                    edited_at=str(row.get("updated_at") or "unknown"),
+                    replaced_at=str(row.get("lost_at") or ""),
+                    reason=str(row.get("reason") or ""),
+                    fields=_readable_fields(
+                        row.get("payload"), str(row.get("kind") or "")
+                    ),
+                    was_a_deletion=row.get("payload") is None,
+                )
+            )
+        return found
+
     # --------------------------------------------------------------- sync
 
     def sync_now(self) -> SyncReport:
@@ -486,3 +594,44 @@ class AccountService:
             unreadable=unreadable,
             revision=cursor,
         )
+
+
+def _flag_columns(kind: str) -> frozenset[str]:
+    """Which of a kind's columns are yes-or-no questions.
+
+    SQLite has no boolean type, so a flag arrives as 0 or 1 and "Is milestone:
+    0" is what a student would be shown. The model knows which columns are
+    booleans, so ask it rather than guessing from the column's name - a guess
+    would read ``mood`` 0 as "no" when it means something else entirely.
+    """
+    model = MODELS_BY_KIND.get(kind)
+    if model is None:
+        return frozenset()
+    return frozenset(
+        name
+        for name, field in model.model_fields.items()
+        if field.annotation is bool
+    )
+
+
+def _readable_fields(payload: Any, kind: str = "") -> tuple[tuple[str, str], ...]:
+    """The values in a record, as a student would read them.
+
+    Plumbing columns are dropped and empty ones with them: a list of twenty
+    rows, fifteen of them blank, hides the five that say what the record was.
+    A deletion arrives as no payload at all, which is why an empty tuple is a
+    meaningful answer rather than a failure.
+    """
+    if not isinstance(payload, dict):
+        return ()
+    flags = _flag_columns(kind)
+    shown: list[tuple[str, str]] = []
+    for column, value in payload.items():
+        if column in PLUMBING or value is None or value == "":
+            continue
+        if isinstance(value, bool) or column in flags:
+            text = "yes" if value else "no"
+        else:
+            text = str(value)
+        shown.append((str(column).replace("_", " ").capitalize(), text))
+    return tuple(shown)

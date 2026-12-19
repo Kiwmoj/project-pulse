@@ -29,6 +29,7 @@ from pulse.core.logging_setup import get_logger
 from pulse.services.registry import Services
 from pulse.services.search_service import SearchResult
 from pulse.ui.background import BackgroundWork
+from pulse.ui.dialogs.shortcuts import ShortcutsDialog
 from pulse.ui.navigation import NAV_PAGES, DEFAULT_PAGE_KEY, PageSpec, page_for_key
 from pulse.ui.pages.base_page import BasePage
 from pulse.ui.pages.achievements_page import AchievementsPage
@@ -220,7 +221,12 @@ class MainWindow(QMainWindow):
         return ModulePage(spec, self._theme, parent=self)
 
     def _install_shortcuts(self) -> None:
-        """Ctrl+1..9 select a page, F5 reloads it, Ctrl+Q or Ctrl+W quits."""
+        """Ctrl+1..9 select a page, F5 reloads it, Ctrl+Q or Ctrl+W quits.
+
+        Anything bound here needs a line in
+        :mod:`pulse.ui.dialogs.shortcuts`, which is the only place a student
+        can find out these keys exist.
+        """
         for index, spec in enumerate(NAV_PAGES, start=1):
             if index > 9:
                 break
@@ -239,6 +245,15 @@ class MainWindow(QMainWindow):
 
         search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         search_shortcut.activated.connect(self._header.focus_search)
+
+        # F1 because a frameless window has no menu bar to hang Help from,
+        # and F1 is the one key every desktop application agrees on.
+        help_shortcut = QShortcut(QKeySequence("F1"), self)
+        help_shortcut.activated.connect(self.show_shortcuts)
+
+    def show_shortcuts(self) -> None:
+        """Show the keyboard shortcut sheet."""
+        ShortcutsDialog(self._theme, parent=self).exec()
 
     # ------------------------------------------------------------ navigation
 

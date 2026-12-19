@@ -623,6 +623,93 @@ def test_pulse_can_be_quit_from_the_keyboard(window: MainWindow) -> None:
     assert "Ctrl+W" in sequences
 
 
+def test_the_account_card_offers_the_values_syncing_replaced(
+    window: MainWindow, monkeypatch
+) -> None:
+    """Signed out there is nothing to ask; signed in the button appears."""
+    page = _settings_page(window)
+
+    assert page._replaced_button.isHidden() is True  # noqa: SLF001
+
+    # Pretend the student is signed in. The button's own job is to be
+    # offered; what it fetches is covered in tests/test_account_service.py.
+    monkeypatch.setattr(
+        page._accounts,  # noqa: SLF001
+        "summary",
+        lambda: {
+            "signed_in": True,
+            "email": "sam@school.test",
+            "server": "http://pulse.test",
+            "waiting_to_send": 0,
+            "last_sync_at": "2026-03-04 18:00",
+        },
+    )
+    page._refresh_account()  # noqa: SLF001
+
+    assert page._replaced_button.isHidden() is False  # noqa: SLF001
+    assert page._replaced_button.text() == "Earlier versions kept on the server"  # noqa: SLF001
+
+
+def test_every_key_pulse_listens_for_is_in_the_shortcut_sheet(
+    window: MainWindow,
+) -> None:
+    """A shortcut sheet that has drifted is worse than none at all.
+
+    The keys are bound in one place and written down in another, so nothing
+    but a test stops somebody binding Ctrl+J and leaving the sheet claiming
+    PULSE does not listen for it.
+    """
+    from pulse.ui.dialogs.shortcuts import GENERAL, page_shortcuts
+
+    bound = {
+        shortcut.key().toString()
+        for shortcut in window.findChildren(QShortcut)
+    }
+    written = {keys for keys, _ in (*page_shortcuts(), *GENERAL)}
+
+    # Alt+F4 is Windows', not ours: it is in the sheet because it works, and
+    # it is not in `bound` because PULSE never binds it.
+    missing = bound - written
+    assert missing == set(), f"bound but not written down: {sorted(missing)}"
+
+
+def test_the_shortcut_sheet_numbers_the_pages_the_sidebar_does(
+    window: MainWindow,
+) -> None:
+    from pulse.ui.dialogs.shortcuts import page_shortcuts
+
+    listed = page_shortcuts()
+    assert listed[0] == ("Ctrl+1", NAV_PAGES[0].label)
+    assert len(listed) == min(9, len(NAV_PAGES))
+    for index, (keys, label) in enumerate(listed, start=1):
+        assert keys == f"Ctrl+{index}"
+        assert label == NAV_PAGES[index - 1].label
+
+
+def test_f1_opens_the_shortcut_sheet(window: MainWindow, monkeypatch) -> None:
+    import pulse.ui.main_window as main_window_module
+
+    opened: list[str] = []
+
+    class FakeSheet:
+        def __init__(self, theme, *, parent=None) -> None:
+            opened.append("built")
+
+        def exec(self) -> int:
+            opened.append("shown")
+            return 0
+
+    monkeypatch.setattr(main_window_module, "ShortcutsDialog", FakeSheet)
+    window.show_shortcuts()
+    assert opened == ["built", "shown"]
+
+    bound = {
+        shortcut.key().toString()
+        for shortcut in window.findChildren(QShortcut)
+    }
+    assert "F1" in bound
+
+
 def test_closing_the_window_asks_first_only_when_that_was_chosen(
     window: MainWindow, settings: SettingsService, monkeypatch
 ) -> None:

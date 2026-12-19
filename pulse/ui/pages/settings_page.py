@@ -48,7 +48,9 @@ from pulse.ui.dialogs.account_dialog import CREATE, SIGN_IN, AccountDialog
 from pulse.ui.dialogs.close_account_dialog import CloseAccountDialog
 from pulse.ui.dialogs.confirm import confirm
 from pulse.ui.dialogs.feedback_dialog import FeedbackDialog
+from pulse.ui.dialogs.replaced_values import ReplacedValuesDialog
 from pulse.ui.dialogs.reporting_notice import ReportingNotice
+from pulse.ui.dialogs.shortcuts import ShortcutsDialog
 from pulse.ui.work import Worker
 from pulse.ui.pages.base_page import BasePage
 
@@ -463,6 +465,18 @@ class SettingsPage(BasePage):
         self._resend_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._resend_button.clicked.connect(self._resend_verification)
 
+        # Only meaningful once something has actually been replaced, but the
+        # count lives on the server, so the button is offered whenever the
+        # student is signed in and says plainly when there is nothing to show.
+        self._replaced_button = QPushButton("Earlier versions kept on the server", card)
+        self._replaced_button.setObjectName("GhostButton")
+        self._replaced_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._replaced_button.setToolTip(
+            "When two computers change the same record, PULSE keeps the later "
+            "change and the server keeps the earlier one. This shows them."
+        )
+        self._replaced_button.clicked.connect(self._show_replaced_values)
+
         self._close_button = QPushButton("Close my account", card)
         self._close_button.setObjectName("GhostButton")
         self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -477,6 +491,7 @@ class SettingsPage(BasePage):
                 self._sign_in_button,
                 self._create_button,
                 self._sync_button,
+                self._replaced_button,
                 self._resend_button,
                 self._sign_out_button,
                 self._close_button,
@@ -498,6 +513,7 @@ class SettingsPage(BasePage):
         self._sign_in_button.setVisible(not signed_in)
         self._create_button.setVisible(not signed_in)
         self._sync_button.setVisible(signed_in)
+        self._replaced_button.setVisible(signed_in)
         self._sign_out_button.setVisible(signed_in)
         self._close_button.setVisible(signed_in)
         self._resend_button.setVisible(
@@ -588,6 +604,31 @@ class SettingsPage(BasePage):
             "has changed.",
         )
         self._refresh_account()
+
+    def _show_replaced_values(self) -> None:
+        """Fetch the values syncing replaced, then show them."""
+        if self._accounts is None or self._worker.busy:
+            return
+        self._replaced_button.setEnabled(False)
+        _say(self._sync_status, "Asking the server what it kept…")
+        self._worker.run(
+            self._accounts.replaced_values,
+            on_done=self._replaced_values_ready,
+            on_failed=self._replaced_values_failed,
+        )
+
+    def _replaced_values_ready(self, values: list) -> None:
+        self._replaced_button.setEnabled(True)
+        _say(self._sync_status, "")
+        ReplacedValuesDialog(self.theme, values, parent=self).exec()
+
+    def _replaced_values_failed(self, error: Exception) -> None:
+        self._replaced_button.setEnabled(True)
+        _say(
+            self._sync_status,
+            f"{getattr(error, 'message', str(error))} Nothing on this computer "
+            "has changed.",
+        )
 
     def _sign_out(self) -> None:
         if self._accounts is None:
@@ -1138,14 +1179,31 @@ class SettingsPage(BasePage):
             grid.addWidget(styled_label(value, "InfoValue", parent=card), row, 1)
         card.add_layout(grid)
 
+        # This used to say PULSE "makes no network requests", which was true
+        # when it was written and stopped being true the day accounts were
+        # added. An About box that is out of date about the one thing a
+        # student might check it for is worse than no About box.
         card.add_widget(
             caption(
-                "Pulse runs entirely on this computer. It makes no network requests, and "
-                "every record stays in the local database shown above.",
+                "Every record you make is written to the local database shown "
+                "above, and stays there. PULSE reaches the network only for "
+                "the things you switch on yourself: signing in to a PULSE "
+                "server and syncing to it, and the usage reports described "
+                "below. With no account and reporting off, it makes no "
+                "network requests at all.",
                 parent=card,
                 wrap=True,
             )
         )
+
+        shortcuts = QPushButton("Keyboard shortcuts", card)
+        shortcuts.setObjectName("GhostButton")
+        shortcuts.setCursor(Qt.CursorShape.PointingHandCursor)
+        shortcuts.setToolTip("Also opens with F1, from anywhere in PULSE.")
+        shortcuts.clicked.connect(
+            lambda: ShortcutsDialog(self.theme, parent=self).exec()
+        )
+        card.add_widget(shortcuts)
         return card
 
     # ----------------------------------------------------------------- state

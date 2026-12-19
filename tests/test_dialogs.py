@@ -194,3 +194,121 @@ def test_a_dialog_that_is_filled_in_reports_what_was_entered(
     assert recorded.duration_minutes == 40
     dialog.close()
     dialog.deleteLater()
+
+
+# ------------------------------------------------- the read-only two
+
+# Neither of these carries a Cancel button, so neither belongs in
+# ``_every_dialog``: they change nothing, and a second button meaning "close
+# without changing anything" would be the same button twice.
+
+
+def _replaced(**changes):
+    from pulse.services.account_service import ReplacedValue
+
+    fields = {
+        "kind": "journal_entry",
+        "uuid": "entry-1",
+        "device": "School computer",
+        "edited_at": "2026-03-04 18:02:00",
+        "replaced_at": "2026-03-05 08:11:00",
+        "reason": "overwritten",
+        "fields": (("Title", "Tuesday"), ("Body", "What the school computer said")),
+    }
+    fields.update(changes)
+    return ReplacedValue(**fields)
+
+
+def _text_of(dialog) -> str:
+    from PySide6.QtWidgets import QLabel
+
+    return "\n".join(label.text() for label in dialog.findChildren(QLabel))
+
+
+def test_the_replaced_values_sheet_shows_what_the_value_said(
+    theme: ThemeManager, qt_app
+) -> None:
+    from pulse.ui.dialogs.replaced_values import ReplacedValuesDialog
+
+    dialog = ReplacedValuesDialog(theme, [_replaced()])
+    dialog.show()
+    qt_app.processEvents()
+
+    shown = _text_of(dialog)
+    assert "Journal entry".upper() in shown
+    assert "What the school computer said" in shown
+    assert "School computer" in shown
+    assert dialog.sizeHint().width() <= 1024
+
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_the_replaced_values_sheet_says_so_when_there_is_nothing(
+    theme: ThemeManager, qt_app
+) -> None:
+    from pulse.ui.dialogs.replaced_values import ReplacedValuesDialog
+
+    dialog = ReplacedValuesDialog(theme, [])
+    dialog.show()
+    qt_app.processEvents()
+
+    # An empty list is the normal case. It must read as "nothing has been
+    # replaced", never as a blank panel that looks like a failure to load.
+    assert "Nothing has been replaced" in _text_of(dialog)
+
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_a_lost_deletion_is_explained_rather_than_shown_as_nothing(
+    theme: ThemeManager, qt_app
+) -> None:
+    from pulse.ui.dialogs.replaced_values import ReplacedValuesDialog
+
+    dialog = ReplacedValuesDialog(
+        theme, [_replaced(fields=(), was_a_deletion=True, reason="older")]
+    )
+    dialog.show()
+    qt_app.processEvents()
+
+    assert "had deleted this record" in _text_of(dialog)
+
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_the_shortcut_sheet_opens_and_lists_its_keys(
+    theme: ThemeManager, qt_app
+) -> None:
+    from pulse.ui.dialogs.shortcuts import ShortcutsDialog
+
+    dialog = ShortcutsDialog(theme)
+    dialog.show()
+    qt_app.processEvents()
+
+    shown = _text_of(dialog)
+    for keys in ("Ctrl+1", "Ctrl+K", "F5", "F1", "Alt+F4"):
+        assert keys in shown, keys
+    assert dialog.sizeHint().height() <= (
+        QGuiApplication.primaryScreen().availableGeometry().height()
+    )
+
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_a_replaced_record_with_nothing_to_show_says_so(
+    theme: ThemeManager, qt_app
+) -> None:
+    from pulse.ui.dialogs.replaced_values import ReplacedValuesDialog
+
+    dialog = ReplacedValuesDialog(theme, [_replaced(fields=())])
+    dialog.show()
+    qt_app.processEvents()
+
+    # A heading with nothing under it reads as a failure to load.
+    assert "held nothing this screen can show you" in _text_of(dialog)
+
+    dialog.close()
+    dialog.deleteLater()

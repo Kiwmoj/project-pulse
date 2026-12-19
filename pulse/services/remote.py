@@ -290,6 +290,15 @@ class RemoteClient:
     def sync_summary(self, token: str) -> dict[str, Any]:
         return self.request("GET", "/api/v1/sync/summary", token=token).body or {}
 
+    def conflicts(self, token: str, *, limit: int = 100) -> dict[str, Any]:
+        """The values syncing replaced, which the server kept rather than drop."""
+        return self.request(
+            "GET",
+            "/api/v1/sync/conflicts",
+            token=token,
+            params={"limit": limit},
+        ).body or {}
+
     def send_events(
         self, events: list[dict[str, Any]], *, client: dict[str, Any], token: str | None
     ) -> dict[str, Any]:

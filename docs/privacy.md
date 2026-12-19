@@ -55,7 +55,7 @@ must approve the account. A year answers that and is a far smaller thing to
 lose in a breach than a date.
 
 The device label is the kind of machine, never its hostname. Hostnames carry
-names — `surya-PC`, `SCHOOL-LAB-12` — and sending one would put a student's
+names — `ALEX-LAPTOP`, `SCHOOL-LAB-12` — and sending one would put a student's
 name or their school on a server with no use for either. See
 `device_label()` in `pulse/services/registry.py`.
 
@@ -95,6 +95,15 @@ Journal entries are synced, and they are the most personal thing in the
 database. A student who does not want their diary on a server should not sign
 in; there is currently no way to sync training records while holding the
 journal back, and saying so is more useful than implying otherwise.
+
+### When two computers disagree
+
+If the same record is changed on two computers before either has synced, the
+later change wins and the earlier one is **kept on the server** rather than
+dropped. That is a copy of a record a student may have meant to replace, so it
+is listed in **Settings → Your account → Earlier versions kept on the
+server**, where they can read what it said. Closing the account erases these
+with everything else.
 
 ### Deleting it
 
