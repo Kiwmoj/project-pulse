@@ -74,6 +74,18 @@ def _say(label: QLabel, text: str) -> None:
     label.setVisible(bool(text))
 
 
+#: Both of these travel to the account's server. PULSE provides no server, so
+#: until there is an account there is no address to send them to.
+NOWHERE_TO_SEND = (
+    "Feedback goes to the server your account is on, and this copy has no "
+    "account. Sign in first and the message has somewhere to arrive."
+)
+NOTHING_TO_ERASE = (
+    "Nothing has been sent from this copy - it has no account, so there is no "
+    "server holding anything to erase."
+)
+
+
 class SettingsPage(BasePage):
     """Appearance, preferences, storage facts and application information."""
 
@@ -810,13 +822,25 @@ class SettingsPage(BasePage):
         self._refresh_reporting()
 
     def _client(self) -> RemoteClient | None:
+        """A client for the account's server, or None when there is no server.
+
+        None is not a failure to report. Feedback and the erase request both
+        travel to whichever server the account lives on, so with no account
+        there is no address to send them to and the callers say so.
+        """
         if self._accounts is None:
             return None
-        return RemoteClient(self._accounts.server_url())
+        address = self._accounts.server_url()
+        if not address:
+            return None
+        return RemoteClient(address)
 
     def _open_feedback(self) -> None:
         client = self._client()
-        if client is None or self._telemetry is None:
+        if self._telemetry is None:
+            return
+        if client is None:
+            _say(self._reporting_status, NOWHERE_TO_SEND)
             return
         token = None
         if self._accounts is not None and self._accounts.signed_in():
@@ -835,7 +859,12 @@ class SettingsPage(BasePage):
 
     def _forget_reports(self) -> None:
         client = self._client()
-        if client is None or self._telemetry is None:
+        if self._telemetry is None:
+            return
+        if client is None:
+            # Nothing has left this computer, so there is nothing on a server
+            # to erase. Saying that is kinder than a button that does nothing.
+            _say(self._reporting_status, NOTHING_TO_ERASE)
             return
         if not confirm(
             self.theme,

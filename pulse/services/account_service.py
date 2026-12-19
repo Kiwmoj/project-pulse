@@ -25,7 +25,14 @@ from pulse.services.sync_service import ApplyResult, SyncAccount, SyncService
 
 logger = get_logger(__name__)
 
-DEFAULT_SERVER = "http://127.0.0.1:8000"
+#: There is no default server. PULSE ships without one and nothing in the
+#: project runs one for you, so the honest answer to "which server?" before an
+#: account exists is "none yet". This used to be ``http://127.0.0.1:8000``,
+#: which read as a working default and was not one: it pre-filled the sign-in
+#: field with an address that refuses every connection unless the student
+#: happens to be running the server themselves, and it aimed usage reports at
+#: whatever was listening on port 8000 of their own machine.
+NO_SERVER = ""
 
 #: Refresh this long before the access token actually expires, so a slow
 #: request cannot finish after its own token has died.
@@ -221,8 +228,14 @@ class AccountService:
         return self._sync.account()
 
     def server_url(self) -> str:
+        """Where this computer syncs, or ``""`` when it syncs nowhere.
+
+        Callers that build a client from this must check it first: an empty
+        address is not a server that happens to be down, it is the absence of
+        one, and the request should never be attempted.
+        """
         account = self._sync.account()
-        return account.server_url if account else DEFAULT_SERVER
+        return account.server_url if account else NO_SERVER
 
     def signed_in(self) -> bool:
         account = self._sync.account()

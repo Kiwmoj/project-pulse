@@ -858,3 +858,53 @@ class TestTheValuesSyncingReplaced:
 
         missing = [spec.kind for spec in SYNC_TABLES if spec.kind not in KIND_NAMES]
         assert missing == [], f"kinds with no readable name: {missing}"
+
+
+class TestWhereThisComputerSyncs:
+    """``server_url()`` with no account.
+
+    It used to answer ``http://127.0.0.1:8000``, which is a real address and
+    the wrong one: it pre-filled the sign-in field with somewhere that refuses
+    every connection, and it aimed usage reports at port 8000 of the student's
+    own machine. The absence of a server has to read as an absence.
+    """
+
+    def test_no_account_means_no_address(self, service):
+        accounts, _, _ = service
+        assert accounts.server_url() == ""
+
+    def test_signing_in_gives_it_the_address(self, service):
+        accounts, _, _ = signed_in(service)
+        assert accounts.server_url() == "http://pulse.test"
+
+    def test_signing_out_keeps_the_address(self, service):
+        """Signing out is not forgetting where you belong.
+
+        ``sign_out`` keeps the account row on purpose, so signing back in
+        resumes rather than re-uploading everything. The address is part of
+        that, and the student should not have to type it again.
+        """
+        accounts, _, _ = signed_in(service)
+        accounts.sign_out()
+        assert accounts.server_url() == "http://pulse.test"
+
+    def test_no_loopback_address_is_left_as_a_sync_default(self):
+        """Nothing may reintroduce a server address that points at this machine.
+
+        ``google_sign_in`` is exempt and has to be: the OAuth redirect runs a
+        one-shot listener on loopback, which is the flow Google specifies for
+        a desktop application. Every other use of a loopback literal would be
+        a default server, which is the thing being fixed.
+        """
+        from pathlib import Path
+
+        offenders = []
+        for path in Path("pulse").rglob("*.py"):
+            if path.name == "google_sign_in.py":
+                continue
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), start=1
+            ):
+                if "127.0.0.1" in line and not line.lstrip().startswith("#"):
+                    offenders.append(f"{path}:{number}")
+        assert offenders == [], f"loopback address in: {offenders}"

@@ -137,6 +137,29 @@ class TestItAdmitsWhatPulseDoesNotProvide:
         """Filling this in and then finding there is nowhere to send it."""
         assert "does not run one of these" in all_text(screen(theme, accounts))
 
+    def test_the_address_box_starts_empty(self, theme, accounts):
+        """The hint and a pre-filled address cannot both be telling the truth.
+
+        It used to arrive holding ``http://127.0.0.1:8000`` - this computer,
+        on a port almost nobody is serving - directly under a line saying
+        PULSE does not run a server. Whoever pressed the button got a
+        connection refused from an address they never typed.
+        """
+        assert screen(theme, accounts)._server.text() == ""  # noqa: SLF001
+
+    def test_but_it_shows_an_example_of_what_goes_there(self, theme, accounts):
+        """Empty is only honest if the shape of the answer is still clear."""
+        field = screen(theme, accounts)._server  # noqa: SLF001
+        assert field.placeholderText() == "https://pulse.example.com"
+
+    def test_an_empty_address_is_refused_before_anything_is_sent(
+        self, theme, accounts
+    ):
+        dialog = screen(theme, accounts)
+        dialog._email.setText("sam@school.test")  # noqa: SLF001
+        dialog._password.setText("a pass phrase")  # noqa: SLF001
+        assert "Enter the address of your PULSE server." in dialog.validate()
+
 
 class TestSwitchingBetweenTheTwo:
     def test_the_other_mode_is_one_press_away(self, theme, accounts):

@@ -34,6 +34,7 @@ from pulse.ui.main_window import MainWindow
 from pulse.ui.navigation import NAV_PAGES
 from pulse.ui.pages.command_center import CommandCenterPage
 from pulse.ui.pages.module_page import ModulePage
+from pulse.ui.pages import settings_page as settings_page_module
 from pulse.ui.pages.settings_page import SettingsPage
 from pulse.ui.theme.theme_manager import ThemeManager
 
@@ -731,3 +732,34 @@ def test_closing_the_window_asks_first_only_when_that_was_chosen(
     window.close()
     assert asked == ["asked"]
     assert window.isVisible() is False
+
+
+def test_feedback_with_no_account_says_where_it_would_go(
+    window: MainWindow, monkeypatch
+) -> None:
+    """A fresh install has no server, so "Send feedback" has no destination.
+
+    Before the server address stopped defaulting to loopback, this opened the
+    message box and posted what the student wrote to port 8000 of their own
+    computer - whatever happened to be listening there.
+    """
+    page = _settings_page(window)
+    opened = []
+    monkeypatch.setattr(
+        settings_page_module, "FeedbackDialog", lambda *a, **k: opened.append(a)
+    )
+
+    page._open_feedback()  # noqa: SLF001
+
+    assert opened == []
+    assert "has no account" in page._reporting_status.text()  # noqa: SLF001
+
+
+def test_erasing_reports_with_no_account_says_there_are_none(
+    window: MainWindow,
+) -> None:
+    page = _settings_page(window)
+
+    page._forget_reports()  # noqa: SLF001
+
+    assert "no server holding anything" in page._reporting_status.text()  # noqa: SLF001

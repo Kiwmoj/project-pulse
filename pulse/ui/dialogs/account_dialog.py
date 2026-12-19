@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from pulse.core.datetime_utils import today
-from pulse.services.account_service import DEFAULT_SERVER, AccountService
+from pulse.services.account_service import AccountService
 from pulse.ui.dialogs.base import PulseDialog
 from pulse.ui.dialogs.fields import FormField
 from pulse.ui.theme.theme_manager import ThemeManager
@@ -122,7 +122,12 @@ class AccountDialog(PulseDialog):
         self.body.addSpacing(10)
 
         # ---------------------------------------------------------- fields
-        self._server = QLineEdit(accounts.server_url() or DEFAULT_SERVER, self)
+        # Empty when this computer has no account, so the placeholder shows
+        # and the hint below is the whole truth. Pre-filling an address PULSE
+        # does not serve - loopback above all - puts a value in the box that
+        # the student did not choose and that answers nothing when they press
+        # the button.
+        self._server = QLineEdit(accounts.server_url(), self)
         self._server.setPlaceholderText("https://pulse.example.com")
         self._server.setMinimumHeight(FIELD_HEIGHT)
         self._server_field = FormField(

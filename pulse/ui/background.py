@@ -125,7 +125,13 @@ class BackgroundWork(QObject):
             except RemoteError as error:
                 trouble = error.message
 
-        if services.telemetry.collecting():
+        # Reports go to the account's server, so with no account there is
+        # nowhere to send them and they stay queued. Without the address
+        # check they would be posted at whatever is listening on the old
+        # loopback default - which on a student's own machine could be
+        # anything at all.
+        address = services.accounts.server_url()
+        if services.telemetry.collecting() and address:
             token = None
             if services.accounts.signed_in():
                 try:
@@ -136,7 +142,7 @@ class BackgroundWork(QObject):
                     token = None
             try:
                 sent = services.telemetry.send_queued(
-                    RemoteClient(services.accounts.server_url()), token
+                    RemoteClient(address), token
                 )
             except RemoteError as error:
                 trouble = trouble or error.message

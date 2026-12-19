@@ -124,6 +124,22 @@ def test_asking_for_replaced_values_while_signed_out_opens_no_connection(
 def test_there_is_no_server_address_until_one_is_typed(
     context: DataContext, settings: SettingsService
 ) -> None:
-    """No default PULSE server exists, so there is nowhere to report to."""
+    """No default PULSE server exists, so there is nowhere to report to.
+
+    The address itself is asserted, not just the absence of an account. This
+    test's claim was written before it was true: ``server_url()`` answered
+    ``http://127.0.0.1:8000`` on a fresh install, which is a real address and
+    one that usage reports and feedback were sent to.
+    """
     services = Services.build(context, settings)
     assert services.sync.account() is None
+    assert services.accounts.server_url() == ""
+
+
+def test_feedback_before_an_account_opens_no_connection(
+    no_network, context: DataContext, settings: SettingsService
+) -> None:
+    """Feedback goes to the account's server, and there is no account."""
+    services = Services.build(context, settings)
+    services.telemetry.record_notice_shown(enabled=True)
+    assert services.accounts.server_url() == ""
