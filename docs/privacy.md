@@ -55,7 +55,7 @@ must approve the account. A year answers that and is a far smaller thing to
 lose in a breach than a date.
 
 The device label is the kind of machine, never its hostname. Hostnames carry
-names — `ALEX-LAPTOP`, `SCHOOL-LAB-12` — and sending one would put a student's
+names — `surya-laptop`, `SCHOOL-LAB-12` — and sending one would put a student's
 name or their school on a server with no use for either. See
 `device_label()` in `pulse/services/registry.py`.
 
