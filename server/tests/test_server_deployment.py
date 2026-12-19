@@ -122,3 +122,55 @@ class TestListening:
             }
         )
         assert settings.behind_proxy is True
+
+
+class TestWhoTheRateLimiterThinksYouAre:
+    """What ``PULSE_BEHIND_PROXY`` actually decides, which is not obvious.
+
+    Behind a tunnel or a proxy every request arrives from the same address -
+    the proxy's. Without this flag the rate limiter keys all of them to that
+    one address, so the first student to mistype a password five times locks
+    out the whole school. With it, and nothing in front, anybody can set
+    ``X-Forwarded-For`` by hand and have a fresh allowance for every request,
+    which is no rate limiting at all.
+
+    Wrong in one direction locks out your users; wrong in the other lets an
+    attacker past the only thing slowing them down. Hence a flag that has to
+    be set deliberately, and these tests, which pin both directions.
+    """
+
+    def register(self, client, who: str, n: int) -> int:
+        """Try to register ``n`` times as if from ``who``. Returns the last status."""
+        status = 0
+        for attempt in range(n):
+            answer = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "email": f"someone{attempt}@school.test",
+                    "password": "a long enough pass phrase",
+                    "display_name": "Someone",
+                    "birth_year": 2005,
+                },
+                headers={"X-Forwarded-For": who},
+            )
+            status = answer.status_code
+        return status
+
+    def test_without_the_flag_one_caller_can_exhaust_it_for_everybody(
+        self, client
+    ) -> None:
+        """Because every request looks like it came from the same place."""
+        client.app.state.behind_proxy = False
+        assert self.register(client, "203.0.113.5", 5) in {201, 409, 422, 429}
+        # A different address entirely, and still refused: the header was
+        # never read, so both callers share one allowance.
+        assert self.register(client, "198.51.100.9", 1) == 429
+
+    def test_with_the_flag_the_two_are_told_apart(self, client) -> None:
+        client.app.state.behind_proxy = True
+        self.register(client, "203.0.113.5", 5)
+        assert self.register(client, "198.51.100.9", 1) != 429
+
+    def test_the_flag_is_off_unless_a_deployment_sets_it(self, client) -> None:
+        """A server with nothing in front must not believe the header."""
+        assert client.app.state.behind_proxy is False

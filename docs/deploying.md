@@ -78,20 +78,53 @@ reach `127.0.0.1`. For that, carry on.
 #### A2. Other computers, over the internet
 
 Same server, plus a public HTTPS address. The free way to get one without
-opening a port on your router is a **Cloudflare Tunnel**:
+opening a port on your router is a **Cloudflare Tunnel**. Your machine makes
+an outbound connection to Cloudflare and traffic comes back down it, so your
+router is untouched and your home address is never published.
 
-1. Add a domain to Cloudflare (the free plan is enough). A domain is the one
-   real cost here - roughly £10 a year - and it is yours rather than rented
-   from a host.
-2. **Zero Trust → Networks → Tunnels → Create a tunnel**, pick *Cloudflared*.
-3. Give it a public hostname pointing at `http://localhost:8000`.
-4. Set `PULSE_BASE_URL=https://pulse.yourdomain.example` in the `.env`, and
-   **remove `PULSE_MAIL_DIR`** - other people's confirmation emails have to
-   actually reach them now, so configure SMTP instead.
-5. Restart the server.
+1. **Get a domain and add it to Cloudflare.** The free Cloudflare plan is
+   enough. The domain is the one real cost here - roughly £10 a year - and it
+   is yours rather than rented from a host.
+2. **Install cloudflared.** On Windows:
+
+   ```powershell
+   winget install --id Cloudflare.cloudflared
+   ```
+
+3. **Zero Trust → Networks → Tunnels → Create a tunnel**, pick *Cloudflared*,
+   and run the install command it gives you. It registers the tunnel as a
+   service, so it comes back after a reboot.
+4. **Give it a public hostname** pointing at `http://localhost:8000` - say
+   `pulse.yourdomain.example`.
+5. **Edit `%USERPROFILE%\PulseServer\.env`:**
+
+   ```
+   PULSE_BASE_URL=https://pulse.yourdomain.example
+   PULSE_BEHIND_PROXY=1
+   ```
+
+   and **remove `PULSE_MAIL_DIR`**, then configure SMTP - other people's
+   confirmation emails have to actually reach them now, and the server
+   refuses to start otherwise.
+
+   `PULSE_BEHIND_PROXY` is the one that is easy to miss and quietly awful to
+   get wrong. Behind a tunnel every request arrives from the tunnel, so
+   without it the rate limiter keys every caller to one address and the first
+   student to mistype a password five times locks out the whole school. Do
+   **not** set it on a server with nothing in front of it: then anybody can
+   send an `X-Forwarded-For` header of their choosing and have a fresh
+   allowance for every request, which is no rate limiting at all.
+6. **Restart the server**, then check it from the outside:
+
+   ```powershell
+   python tools/check_deployment.py https://pulse.yourdomain.example
+   ```
+
+7. **On a phone**, open `https://pulse.yourdomain.example/app`. See
+   [phone.md](phone.md).
 
 `deploy/docker-compose.yml` runs both the server and the tunnel together if
-you would rather use Docker.
+you would rather use Docker. It already sets `PULSE_BEHIND_PROXY`.
 
 The trade: your machine has to stay on and connected. If it is off, syncing
 fails - which is survivable, because PULSE keeps working on every student's
