@@ -16,18 +16,40 @@ achievements, analytics, the study timer, recovery and settings are on the
 desktop and are not here. The page says so rather than hiding it: when it is
 showing you less than your account holds, it tells you how much less.
 
+## Making an account on it
+
+The sign-in screen offers **Create an account**, which asks for a name, an
+email address, a password and the year you were born. The server's own rules
+decide the rest, and the page reads them from `/api/v1/health` rather than
+keeping a second copy: under the consent age it also asks for a parent or
+guardian's address, and under the minimum age it refuses.
+
+Registering signs you in straight away, but **nothing syncs until the address
+is confirmed** - and, for a younger student, until a guardian has approved the
+account. The page says so on a screen of its own, with a button to send the
+email again and one to re-check once you have followed the link. Until then
+the account exists and waits; nothing is lost.
+
+That means a deployment with no working email cannot be signed up to. The
+confirmation link is the gate, so `PULSE_SMTP_*` has to be real before this is
+of use to anyone but you.
+
 ## What it does not do
 
-* **It stores nothing on the phone.** Everything it shows came from the server
-  a moment ago, and everything you write goes straight there. Close the tab
-  with no signal and you have lost what was on screen, not what you had saved.
-* **It cannot create an account, and cannot reset a password.** Both need
-  email, which the page cannot send on its own. Make the account in the
-  desktop application.
-* **It signs you out when you close the tab.** The session is deliberately not
-  remembered: phones get handed around, and a student who signs in on a
-  friend's should not still be signed in tomorrow. The cost is signing in
-  again, which is the right way round.
+* **It keeps no records on the phone.** Everything it shows came from the
+  server a moment ago, and everything you write goes straight there. Close the
+  tab with no signal and you have lost what was on screen, not what you had
+  saved.
+* **It cannot reset a password.** That one still needs the desktop
+  application, which can send you a reset link.
+* **It keeps the sign-in only if you ask it to.** "Keep me signed in" is
+  ticked by default, so the phone remembers the sign-in across restarts until
+  you press Sign out. Untick it on a phone other people use: then the sign-in
+  lives only in that tab and is gone when the tab closes.
+* **The sign-in is stored in the browser, and the accounts are stored on the
+  server.** Each account, its sessions and its login attempts are rows in the
+  server's database (`pulse-server.db`, next to `PULSE_SERVER_DATA`). Signing
+  out ends the session on the server as well as on the phone.
 
 ## How a record gets from the phone to your computer
 

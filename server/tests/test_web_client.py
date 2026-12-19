@@ -179,3 +179,219 @@ class TestThePageIsNotAWayIn:
     def test_but_the_records_behind_it_still_do(self, client: TestClient) -> None:
         assert client.get("/api/v1/sync/pull").status_code == 401
         assert client.post("/api/v1/sync/push", json={"records": []}).status_code == 401
+
+
+# --------------------------------------------------------------- signing up
+#
+# The page builds its registration body by hand - there is no schema on the
+# browser side - so the field names, the age arithmetic and the password rule
+# exist in two places at once. These are what notice when the two drift.
+
+
+class TestTheSignUpPage:
+    def test_the_front_page_offers_a_way_in(self, client: TestClient) -> None:
+        page = client.get("/app").text
+        assert 'data-go="view-sign-up"' in page
+        assert 'id="view-sign-up"' in page
+
+    def test_it_no_longer_says_there_is_no_sign_up(self, client: TestClient) -> None:
+        """The page used to send people to the desktop. It no longer has to."""
+        assert "There is no sign-up here" not in client.get("/app").text
+
+    @pytest.mark.parametrize(
+        "field",
+        ["new-name", "new-email", "new-password", "new-birth-year", "new-guardian"],
+    )
+    def test_it_asks_for_everything_the_server_needs(
+        self, client: TestClient, field: str
+    ) -> None:
+        assert f'id="{field}"' in client.get("/app").text
+
+    def test_the_guardian_field_is_hidden_until_it_is_needed(
+        self, client: TestClient
+    ) -> None:
+        page = client.get("/app").text
+        wrap = page.split('id="guardian-wrap"', 1)[1].split(">", 1)[0]
+        assert "hidden" in wrap
+
+    def test_there_is_somewhere_to_land_after_registering(
+        self, client: TestClient
+    ) -> None:
+        """Registering signs you in but cannot sync yet, so there has to be a
+        view that says so rather than an empty home screen over a 403."""
+        page = client.get("/app").text
+        assert 'id="view-confirm"' in page
+        assert 'id="confirm-resend"' in page
+        assert 'id="confirm-again"' in page
+
+    def test_the_password_rule_it_states_is_the_one_enforced(
+        self, client: TestClient
+    ) -> None:
+        import re
+
+        from pulse_server import security
+
+        page = client.get("/app").text
+        stated = re.search(r"At least (\d+) characters", page)
+        assert stated, "the page no longer states a password length"
+        assert int(stated.group(1)) == security.MIN_PASSWORD_LENGTH
+
+    def test_the_ages_are_read_from_the_server_not_written_in(
+        self, client: TestClient
+    ) -> None:
+        """min_age and consent_age are this server's settings. A copy of the
+        numbers in the script would be right until somebody changed them."""
+        script = client.get("/app/app.js").text
+        assert "min_age" in script
+        assert "consent_age" in script
+
+
+class TestTheBodySignUpSends:
+    """The exact JSON the form builds, posted to the real endpoint."""
+
+    PASSWORD = "a throwaway test phrase 42"
+
+    def body(self, this_year: int, *, age: int, guardian: str | None = None) -> dict:
+        # The server's own arithmetic: year - birth_year - 1.
+        sent = {
+            "email": "student@school.test",
+            "password": self.PASSWORD,
+            "display_name": "A Student",
+            "birth_year": this_year - age - 1,
+            "device_label": "Phone browser",
+        }
+        if guardian:
+            sent["guardian_email"] = guardian
+        return sent
+
+    def test_an_adult_account_is_made(
+        self, client: TestClient, this_year: int
+    ) -> None:
+        answer = client.post("/api/v1/auth/register", json=self.body(this_year, age=25))
+        assert answer.status_code == 201, answer.text
+        made = answer.json()
+        assert made["next_step"] == "verify_email"
+        assert made["tokens"]["access_token"]
+        assert made["account"]["can_sync"] is False
+
+    def test_nothing_syncs_until_the_address_is_confirmed(
+        self, client: TestClient, this_year: int
+    ) -> None:
+        """The whole reason the confirm view exists."""
+        made = client.post(
+            "/api/v1/auth/register", json=self.body(this_year, age=25)
+        ).json()
+        token = made["tokens"]["access_token"]
+        refused = client.get(
+            "/api/v1/sync/pull", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert refused.status_code == 403
+        assert refused.json()["error"] == "email_not_verified"
+
+    def test_a_student_under_the_consent_age_is_asked_for_a_guardian(
+        self, client: TestClient, this_year: int, settings: Settings
+    ) -> None:
+        answer = client.post(
+            "/api/v1/auth/register",
+            json=self.body(this_year, age=settings.consent_age - 1),
+        )
+        assert answer.status_code == 422
+        assert answer.json()["error"] == "guardian_email_required"
+
+    def test_and_with_one_the_account_is_made(
+        self, client: TestClient, this_year: int, settings: Settings
+    ) -> None:
+        answer = client.post(
+            "/api/v1/auth/register",
+            json=self.body(
+                this_year,
+                age=settings.consent_age - 1,
+                guardian="a.parent@school.test",
+            ),
+        )
+        assert answer.status_code == 201, answer.text
+        assert answer.json()["next_step"] == "guardian_consent"
+
+    def test_too_young_is_refused_outright(
+        self, client: TestClient, this_year: int, settings: Settings
+    ) -> None:
+        answer = client.post(
+            "/api/v1/auth/register",
+            json=self.body(this_year, age=settings.min_age - 1),
+        )
+        assert answer.status_code == 403
+        assert answer.json()["error"] == "too_young"
+
+    def test_every_key_it_sends_is_one_the_schema_knows(
+        self, client: TestClient, this_year: int
+    ) -> None:
+        """The schema forbids extras, so an invented field is a 422, not a
+        field quietly ignored."""
+        from pulse_server.schemas import RegisterRequest
+
+        sent = self.body(this_year, age=25, guardian="a.parent@school.test")
+        assert set(sent) <= set(RegisterRequest.model_fields)
+
+
+class TestARefusalThePageCanRead:
+    def test_the_schema_s_own_errors_are_not_a_sentence(
+        self, client: TestClient
+    ) -> None:
+        """FastAPI's request validation does not go through the server's error
+        handler: its detail is a list of objects, not a string. The script has
+        to read both shapes or it shows "[object Object]" to a student who
+        mistyped their birth year."""
+        answer = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "student@school.test",
+                "password": "a throwaway test phrase 42",
+                "display_name": "A Student",
+                "birth_year": 19,
+                "device_label": "Phone browser",
+            },
+        )
+        assert answer.status_code == 422
+        assert isinstance(answer.json()["detail"], list)
+
+    def test_the_script_handles_that_shape(self, client: TestClient) -> None:
+        script = client.get("/app/app.js").text
+        assert "Array.isArray(detail)" in script
+
+
+class TestKeepingTheSignIn:
+    """The phone remembers the sign-in when the person asks it to, and only
+    then. The choice is a box on each form, ticked by default, and it decides
+    whether the sign-in lives in localStorage or sessionStorage."""
+
+    def test_the_sign_in_form_ticks_keep_signed_in_by_default(
+        self, client: TestClient
+    ) -> None:
+        page = client.get("/app/").text
+        assert 'id="keep-signed-in" checked' in page
+
+    def test_the_sign_up_form_offers_the_same_choice(self, client: TestClient) -> None:
+        page = client.get("/app/").text
+        assert 'id="new-keep-signed-in" checked' in page
+
+    def test_the_script_keeps_it_where_the_person_chose(self, client: TestClient) -> None:
+        script = client.get("/app/app.js").text
+        assert "keepSignedIn($('keep-signed-in').checked)" in script
+        assert "keepSignedIn($('new-keep-signed-in').checked)" in script
+        assert "window.localStorage" in script
+        assert "window.sessionStorage" in script
+
+    def test_signing_out_clears_it_from_both_places(self, client: TestClient) -> None:
+        script = client.get("/app/app.js").text
+        sign_out = script[script.index("function signOut()"):]
+        sign_out = sign_out[: sign_out.index("\n}\n")]
+        assert "forgetSignIn()" in sign_out
+        assert "store.clear()" not in script
+        assert "/api/v1/auth/logout" in script or "'/auth/logout'" in script
+
+    def test_the_page_no_longer_claims_it_forgets_on_close(
+        self, client: TestClient
+    ) -> None:
+        page = client.get("/app/").text.lower()
+        assert "until you close the tab" not in page
+        assert "stores nothing on this phone" not in page
