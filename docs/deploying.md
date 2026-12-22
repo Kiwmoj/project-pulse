@@ -105,7 +105,11 @@ router is untouched and your home address is never published.
 
    and **remove `PULSE_MAIL_DIR`**, then configure SMTP - other people's
    confirmation emails have to actually reach them now, and the server
-   refuses to start otherwise.
+   refuses to start otherwise. On Gmail, `python -m pulse_server.mail_setup`
+   will set `PULSE_BASE_URL`, remove `PULSE_MAIL_DIR` and fill in the SMTP
+   settings for you: see [Email](#email). It does not touch
+   `PULSE_BEHIND_PROXY` - that one is still yours to add, and the paragraph
+   below is why.
 
    `PULSE_BEHIND_PROXY` is the one that is easy to miss and quietly awful to
    get wrong. Behind a tunnel every request arrives from the tunnel, so
@@ -317,6 +321,25 @@ on first:
 It is sixteen characters. Copy it straight into `PULSE_SMTP_PASSWORD`. Note
 that changing your Google password revokes every app password you have made,
 so if email stops working months from now, that is the first thing to check.
+
+**A window will fill these in for you**, if you would rather not edit the file
+by hand:
+
+```powershell
+python -m pulse_server.mail_setup
+```
+
+It writes the Gmail settings above and the public address, takes the spaces out
+of the App Password, removes `PULSE_MAIL_DIR`, and sends a test message from
+the same box. The password is typed into a field rather than left sitting in a
+text file, and it never goes on a command line, where a process listing would
+show it. The old settings file is copied to a timestamped `.bak-` beside it
+first, because that file also holds the signing key.
+
+It checks two things before saving, both of which otherwise fail quietly: that
+the password really is an App Password - sixteen letters, no digits, since
+Gmail answers a normal password by hanging up rather than explaining - and that
+the public address is `https://`, not the `127.0.0.1` the file starts with.
 
 Two things worth knowing before you use your own address:
 
