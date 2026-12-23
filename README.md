@@ -912,16 +912,15 @@ Stated plainly, because a build that hides these is not finished:
   rule book overflow. On a display smaller than that the window is fitted to
   the screen anyway - a window that cannot be closed is the worse fault -
   and those three pages will cut off at the right.
-* **Nothing has been deployed.** The Dockerfile, the Fly.io, Render and
-  Docker Compose configurations and the two GitHub workflows are written and
-  parse, the server runs with container-style environment variables, its 200
-  tests pass under the exact command the deploy workflow runs, and the
+* **No container has ever been built.** The Dockerfile and the Render and
+  Docker Compose configurations are written and parse, the server runs with
+  container-style environment variables, its 326 tests pass, and the
   deployment checker has been run against both a development and a
-  production-mode server. But no image has ever been built - there is no
-  Docker on the machine this was written on, and Windows Smart App Control
-  blocks flyctl from running there - and nothing has touched a real host.
+  production-mode server. But there is no Docker on the machine this was
+  written on, so no image has been built and no container host has been
+  touched.
 * **Accounts and syncing have never run against a server on the open
-  internet.** The server is tested end to end - 340 tests, plus the whole flow
+  internet.** The server is tested end to end - 326 tests, plus the whole flow
   driven over real HTTP against `python -m pulse_server` on a laptop - but
   nothing has been deployed, no email has been sent through a real SMTP
   provider, and no guardian has ever clicked a consent link in a real inbox.
@@ -992,7 +991,7 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-1,606 tests, all passing. The command runs both suites: the application's
+1,592 tests, all passing. The command runs both suites: the application's
 tests under `tests/` and the account server's under `server/tests/`. They
 cover:
 

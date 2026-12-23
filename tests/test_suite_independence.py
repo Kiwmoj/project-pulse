@@ -5,8 +5,8 @@ installs, and the account server somebody runs. They are tested by two jobs
 with two sets of dependencies, and the desktop one does not have FastAPI,
 uvicorn or argon2 - nor should it, because a student's installation does not.
 
-This caught a real failure. A test checking the Fly configuration imported
-``pulse_server.app`` to find the API prefix. It passed on a development
+This caught a real failure. A test checking a deployment configuration
+imported ``pulse_server.app`` to find the API prefix. It passed on a development
 machine with everything installed and failed on a runner that had installed
 only the desktop requirements, with a ModuleNotFoundError thirteen frames deep
 in a docstring. It now lives with the server's tests, where FastAPI exists.

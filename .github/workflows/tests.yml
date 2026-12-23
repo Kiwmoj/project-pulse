@@ -2,8 +2,8 @@
 #
 # Deliberately has no secrets of any kind. This repository is public, so a
 # workflow that runs on a fork's pull request must be safe to hand to a
-# stranger: it checks out code, installs dependencies, and runs pytest. The
-# Fly workflows, which do hold a deploy token, never run on pull_request for
+# stranger: it checks out code, installs dependencies, and runs pytest. Any
+# workflow that needs a deploy token must never run on pull_request, for
 # exactly this reason.
 
 name: Tests
