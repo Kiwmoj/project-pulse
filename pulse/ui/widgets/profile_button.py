@@ -60,10 +60,12 @@ class Avatar(QFrame):
 
 
 class ProfileButton(QPushButton):
-    """Shows who is signed in locally and opens Settings when clicked.
+    """Shows whose copy of Pulse this is, and opens Settings when clicked.
 
-    There is no account and no sign-in: Pulse stores everything on this
-    machine, so the control says so rather than implying a service behind it.
+    The name here is the local profile, not an account. An account is
+    optional, off until the student turns it on, and lives on the Settings
+    page; this control says "on this device" because that is where the
+    records are whether or not one has been added.
     """
 
     #: Asks the shell to open a page.

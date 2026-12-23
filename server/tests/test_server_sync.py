@@ -104,6 +104,47 @@ class TestConflicts:
         assert [c["reason"] for c in kept] == ["overwritten"]
         assert kept[0]["payload"] == {"km": 5}
 
+    def test_the_push_says_it_replaced_another_computers_value(self, sync, account_id):
+        """The losing value is on the server; the answer is the only hint of it."""
+        sync.push(account_id, [record(updated_at="2026-12-01T10:00:00")], device_label="Laptop")
+        result = sync.push(
+            account_id,
+            [record(payload={"km": 7}, updated_at="2026-12-05T10:00:00")],
+            device_label="School PC",
+        )
+        assert result.replaced == 1
+        assert [o.status for o in result.outcomes] == ["stored"]
+        assert [o.replaced for o in result.outcomes] == [True]
+
+    def test_an_ordinary_push_replaces_nothing(self, sync, account_id):
+        result = sync.push(account_id, [record()], device_label="Laptop")
+        assert result.replaced == 0
+        assert [o.replaced for o in result.outcomes] == [False]
+
+    def test_only_the_record_that_displaced_something_is_marked(self, sync, account_id):
+        sync.push(account_id, [record("u1", updated_at="2026-12-01T10:00:00")], device_label="Laptop")
+        result = sync.push(
+            account_id,
+            [
+                record("u1", payload={"km": 7}, updated_at="2026-12-05T10:00:00"),
+                record("u2", updated_at="2026-12-05T10:00:00"),
+            ],
+            device_label="School PC",
+        )
+        assert result.replaced == 1
+        assert {o.uuid: o.replaced for o in result.outcomes} == {"u1": True, "u2": False}
+
+    def test_an_older_edit_is_not_counted_as_having_replaced_anything(self, sync, account_id):
+        """It lost. Nothing gave way for it, so there is nothing to announce."""
+        sync.push(account_id, [record(updated_at="2026-12-05T10:00:00")], device_label="Laptop")
+        result = sync.push(
+            account_id,
+            [record(payload={"km": 99}, updated_at="2026-11-01T10:00:00")],
+            device_label="School PC",
+        )
+        assert result.replaced == 0
+        assert result.rejected == 1
+
     def test_the_same_device_editing_twice_is_not_a_conflict(self, sync, account_id):
         sync.push(account_id, [record(updated_at="2026-12-01T10:00:00")], device_label="Laptop")
         sync.push(

@@ -414,12 +414,14 @@ def create_app(settings: Settings | None = None, *, store: Store | None = None) 
             "revision": pushed.revision,
             "stored": pushed.stored,
             "rejected_older": pushed.rejected,
+            "replaced": pushed.replaced,
             "outcomes": [
                 {
                     "uuid": o.uuid,
                     "kind": o.kind,
                     "status": o.status,
                     "revision": o.revision,
+                    "replaced": o.replaced,
                 }
                 for o in pushed.outcomes
             ],

@@ -119,6 +119,27 @@ class ReplacedValue:
         return f"Edited on {where} at {self.edited_at} - {tail}."
 
 
+def describe_replaced(count: int, *, where: bool = True) -> str:
+    """What to say when a sync pushed earlier values out of the way.
+
+    Written once and used twice - the Settings page says it after a sync the
+    student asked for, the header's notice area says it after one that ran on
+    the timer - so the two cannot drift apart. ``where`` adds the directions,
+    which a control that already goes there does not need.
+    """
+    many = count != 1
+    said = (
+        f"{count} earlier value{'s' if many else ''} from another computer "
+        f"{'were' if many else 'was'} replaced."
+    )
+    if where:
+        said += (
+            f" You can still read {'them' if many else 'it'} under Settings -> "
+            f"Your account -> Earlier versions kept on the server."
+        )
+    return said
+
+
 @dataclass(frozen=True, slots=True)
 class SyncReport:
     """What one sync did, in terms the interface can show."""
@@ -135,6 +156,14 @@ class SyncReport:
     Counted separately from the rest of :attr:`skipped`, which will arrive by
     themselves once the records they point at do. These will not, so they are
     said out loud instead of being left to a log file.
+    """
+
+    replaced: int = 0
+    """Values from another computer that this sync pushed out of the way.
+
+    The record still arrived and the sync still worked; what this says is that
+    something had to give way for it. The value that lost is on the server, not
+    here, so the student is told where to read it rather than shown it.
     """
 
     revision: int = 0
@@ -167,22 +196,32 @@ class SyncReport:
             parts.append(f"{self.rejected} kept on the server's copy")
         if self.still_waiting:
             parts.append(f"{self.still_waiting} still to send")
-        if not parts and not self.unreadable:
+        if not parts and not self.unreadable and not self.replaced:
             return "Already up to date."
+
+        notices: list[str] = []
         if self.unreadable:
             # Never silent. A record that stayed on the server is a record the
             # student cannot see here, and they are owed the reason.
             many = self.unreadable != 1
-            left = (
+            notices.append(
                 f"{self.unreadable} record{'s' if many else ''} "
                 f"{'were' if many else 'was'} left on the server because this "
                 f"version of PULSE cannot read {'them' if many else 'it'} yet. "
                 f"Updating PULSE will bring {'them' if many else 'it'} in."
             )
-            if not parts:
-                return left
-            return "Synced: " + ", ".join(parts) + ". " + left
-        return "Synced: " + ", ".join(parts) + "."
+        if self.replaced:
+            # Also never silent. Taking the later edit is the rule, but a
+            # student who is not told has no reason to go and look, and the
+            # value that lost is only ever one screen away.
+            notices.append(describe_replaced(self.replaced))
+
+        if not parts:
+            return " ".join(notices)
+        synced = "Synced: " + ", ".join(parts) + "."
+        if not notices:
+            return synced
+        return synced + " " + " ".join(notices)
 
 
 class AccountService:
@@ -469,7 +508,7 @@ class AccountService:
             return SyncReport(message="Not signed in, so nothing was synced.")
 
         client = self._client(account.server_url)
-        sent = received = removed = rejected = unreadable = 0
+        sent = received = removed = rejected = unreadable = replaced = 0
         skipped: list[tuple[str, str, str]] = []
         deferred: list[dict] = []
 
@@ -518,6 +557,7 @@ class AccountService:
                 sent += sum(1 for r in accepted if not r.deleted)
                 removed += sum(1 for r in accepted if r.deleted)
                 rejected += int(answer.get("rejected_older") or 0)
+                replaced += int(answer.get("replaced") or 0)
                 if len(accepted) < len(waiting):
                     # Something was refused and will be refused again; stop
                     # rather than spinning on the same batch.
@@ -605,6 +645,7 @@ class AccountService:
             still_waiting=self._sync.pending_count(),
             skipped=skipped,
             unreadable=unreadable,
+            replaced=replaced,
             revision=cursor,
         )
 

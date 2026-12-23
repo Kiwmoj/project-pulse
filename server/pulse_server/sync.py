@@ -14,7 +14,8 @@ current value. The rule that keeps this honest is that **the loser is kept**:
 whichever value did not win is written to ``sync_conflicts`` with the device
 that sent it, so "last write wins" decides what to serve and never decides
 what to destroy. A student who edited the same session on two machines can be
-shown both.
+shown both - and a push that displaced one says so in its answer, so the
+client can tell them rather than waiting to be asked.
 
 Deletes travel as tombstones - the row stays with ``deleted = 1`` - because a
 delete that is merely an absence cannot be told from a record the other
@@ -81,6 +82,15 @@ class RecordOutcome:
     kind: str
     status: str  # stored | unchanged | rejected_older
     revision: int | None = None
+    replaced: bool = False
+    """This write displaced another computer's value, which was kept.
+
+    Separate from ``status``, which stays ``stored``: the record *was* stored,
+    and the push succeeded. What this adds is that something was pushed out of
+    the way to make room for it. Without it the client has no way of knowing -
+    the losing value is on the server, and nothing in the response mentioned
+    it - so the student was only told by going and looking.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +105,11 @@ class PushResult:
     @property
     def rejected(self) -> int:
         return sum(1 for o in self.outcomes if o.status == "rejected_older")
+
+    @property
+    def replaced(self) -> int:
+        """How many of these writes displaced another computer's value."""
+        return sum(1 for o in self.outcomes if o.replaced)
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +203,7 @@ class SyncStore:
                     """,
                     (account_id, record.kind, record.uuid),
                 ).fetchone()
+                displaced = False
 
                 if existing is not None:
                     if record.updated_at < existing["client_updated_at"]:
@@ -233,7 +249,10 @@ class SyncStore:
                         and existing["device_label"] != device
                     ):
                         # A different computer's value is being replaced. Keep
-                        # it: the student may want to see what it said.
+                        # it: the student may want to see what it said, and
+                        # say so in the answer so they are told rather than
+                        # left to find out.
+                        displaced = True
                         connection.execute(
                             """
                             INSERT INTO sync_conflicts
@@ -278,7 +297,13 @@ class SyncStore:
                     ),
                 )
                 outcomes.append(
-                    RecordOutcome(record.uuid, record.kind, "stored", revision)
+                    RecordOutcome(
+                        record.uuid,
+                        record.kind,
+                        "stored",
+                        revision,
+                        replaced=displaced,
+                    )
                 )
 
             connection.execute(

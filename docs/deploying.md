@@ -247,7 +247,7 @@ who opens one.
    Frankfurt, `syd` Sydney. It creates the app and the volume and stages the
    secrets.
 
-7. **Push, or run `Fly - deploy` by hand.** It runs the server's 200 tests,
+7. **Push, or run `Fly - deploy` by hand.** It runs the server's 340 tests,
    deploys, and then checks the live address from the outside - the same
    checks `tools/check_deployment.py` makes, as the last step of the job. If
    anything is wrong the deploy goes red rather than quietly succeeding.
@@ -449,7 +449,7 @@ twice.
 - **None of this has been deployed.** The Dockerfile, `fly.toml`,
   `render.yaml`, the compose file and both GitHub workflows are written and
   they parse; the server runs correctly with container-style environment
-  variables; the server's 200 tests pass under exactly the command the deploy
+  variables; the server's 340 tests pass under exactly the command the deploy
   workflow runs; and `tools/check_deployment.py` has been run against both a
   development and a production-mode server, failing the first and passing the
   second. But **no image has ever been built** - there is no Docker on the

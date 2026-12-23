@@ -921,7 +921,7 @@ Stated plainly, because a build that hides these is not finished:
   Docker on the machine this was written on, and Windows Smart App Control
   blocks flyctl from running there - and nothing has touched a real host.
 * **Accounts and syncing have never run against a server on the open
-  internet.** The server is tested end to end - 180 tests, plus the whole flow
+  internet.** The server is tested end to end - 340 tests, plus the whole flow
   driven over real HTTP against `python -m pulse_server` on a laptop - but
   nothing has been deployed, no email has been sent through a real SMTP
   provider, and no guardian has ever clicked a consent link in a real inbox.
@@ -952,8 +952,18 @@ Stated plainly, because a build that hides these is not finished:
   them: what kind of record, which computer wrote it, when, and what it said.
   The list is read-only. Putting an earlier value back is a second edit, and
   the student makes it themselves on the screen that owns the record, where
-  they can see what it would replace. What is still missing is any *notice*:
-  nothing tells them a value was replaced, so they only find out by looking.
+  they can see what it would replace. A sync that replaced something now says
+  so: the push answers with how many of its writes displaced another
+  computer's value, a sync the student asked for reports it in the status
+  line, and one that ran on the timer raises a notice in the header that opens
+  the list. Two things are still missing. The notice says how many, not
+  *which*: the losing values are on the server, and naming them would mean
+  fetching them to draw a notice. And it covers only the case where this
+  computer's edit won - an edit of *theirs* that lost, because another
+  computer got a newer one in first, is still reported on a sync they asked
+  for and nowhere else. That one cannot simply be counted the same way: the
+  record stays unsent and is refused again on every later sync, so a running
+  total would climb for ever off a single stuck record.
 * **A record whose parent has not arrived waits.** Pulling a logged set before
   its activity leaves the set unapplied rather than attached to whatever row
   holds that id locally. Records skipped this way are retried once every page
@@ -982,7 +992,9 @@ Stated plainly, because a build that hides these is not finished:
 python -m pytest
 ```
 
-985 tests, all passing, covering:
+1,606 tests, all passing. The command runs both suites: the application's
+tests under `tests/` and the account server's under `server/tests/`. They
+cover:
 
 | Area | File |
 | --- | --- |
@@ -1021,6 +1033,7 @@ python -m pytest
 | Recovery page: the form, what comes back into it, what it says and what it refuses to say | `test_recovery_interface.py` |
 | Achievements page: the level card, the rule book, the collection and its filters, the quest board, accepting and declining, marking a step | `test_achievements_interface.py` |
 | Every dialog: modal, cancellable, never taller than the screen, scrolling rather than hiding its buttons, refusing an empty form in words | `test_dialogs.py` |
+| The header's notice area: nothing to show when nothing happened, counting a second background sync's replaced values onto the first, going away once read | `test_notice_area.py` |
 | The Store package: the manifest's identity and version, every image it names, the one capability it asks for, identities the Store would refuse | `test_packaging.py` |
 | Chart scales: round steps, the tallest bar under the top line, no fractional minutes, a weight axis that does not start at zero | `test_chart_axis.py` |
 | The shipped library: no movement listed twice, every plan step naming a real one, installing twice adding nothing, a renamed movement surviving and a deleted one staying deleted | `test_library.py` |

@@ -60,7 +60,11 @@ computer until that happens.
 
 Records written on the phone are ordinary records. If you edit the same one on
 two machines the later edit wins and the earlier is kept on the server, exactly
-as described in [privacy.md](privacy.md).
+as described in [privacy.md](privacy.md). The desktop tells you when that has
+happened - after a sync you asked for, in the status line under **Sync now**;
+after one that ran on the timer, as a notice in the header that opens the
+list - so an edit of yours that lost is not something you have to go looking
+for.
 
 ## Turning it off
 
