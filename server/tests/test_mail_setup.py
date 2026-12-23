@@ -17,7 +17,7 @@ from pulse_server.mail_setup import SetupError
 
 GMAIL = "student.server@gmail.com"
 APP_PASSWORD = "abcd efgh ijkl mnop"
-PUBLIC = "https://rearview-steadily-sandy.ngrok-free.dev"
+PUBLIC = "https://pulse.example.com"
 
 EXISTING = """# PULSE account server
 PULSE_SECRET_KEY=not-a-real-key-for-tests-0123456789abcdef
