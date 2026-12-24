@@ -89,7 +89,7 @@ class AccountCard(Card):
         # student is signed in and says plainly when there is nothing to show.
         self._replaced_button = self._action(
             "Earlier versions kept on the server",
-            self._show_replaced_values,
+            self.show_replaced_values,
             tooltip=(
                 "When two computers change the same record, PULSE keeps the "
                 "later change and the server keeps the earlier one. This "
@@ -264,9 +264,16 @@ class AccountCard(Card):
 
     # ------------------------------------------------- replaced values
 
-    def _show_replaced_values(self) -> None:
-        """Fetch the values syncing replaced, then show them."""
-        if self._worker.busy:
+    def show_replaced_values(self) -> None:
+        """Fetch the values syncing replaced, then show them.
+
+        Public because the header's notice area leads here: a notice saying a
+        value was replaced that then only scrolled the student to a button
+        would be asking them to find it twice.
+        """
+        if self._worker.busy or not self._accounts.signed_in():
+            # Reading them needs the account's token. Signed out there is
+            # nothing to ask with, and the button is not on screen either.
             return
         self._replaced_button.setEnabled(False)
         say(self._sync_status, "Asking the server what it kept…")

@@ -283,6 +283,23 @@ QSS = r'''
 #ProfileName { font-size: ${fs_label}px; font-weight: 600; color: $text_primary; }
 #ProfileRole { font-size: ${fs_micro}px; color: $text_muted; }
 
+/* ============================ notice area ========================= */
+/* Hidden unless something has actually happened, so it is styled to be
+   noticed when it does appear rather than to sit quietly in the header. */
+#NoticeButton {
+    background-color: transparent;
+    border: 1px solid $warning;
+    border-radius: ${radius_md}px;
+    color: $warning;
+    font-size: ${fs_micro}px;
+    font-weight: 700;
+    min-height: 0px;
+    min-width: 28px;
+    padding: 5px 8px;
+}
+#NoticeButton:hover { background-color: $surface_hover; }
+#NoticeButton:focus { background-color: $surface_hover; }
+
 /* ========================== busy indicator ======================== */
 #BusyLabel { font-size: ${fs_caption}px; color: $text_secondary; }
 '''

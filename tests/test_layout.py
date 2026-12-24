@@ -29,6 +29,7 @@ from pulse.ui.widgets.stat_tile import StatTile
 from pulse.ui.theme.palette import THEMES
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import WrappingLabel
+from pulse.ui.widgets.notice_button import Notice
 from pulse.ui.widgets.responsive_grid import ResponsiveGrid
 
 #: Widths worth checking: a wide desktop, a half-screen window, and the
@@ -194,6 +195,35 @@ def test_no_visible_text_is_clipped(shown_window, qt_app, page_key, width) -> No
         and label.heightForWidth(label.width()) > label.height()
     ]
     assert clipped == []
+
+
+@pytest.mark.parametrize("width", TEST_WIDTHS)
+def test_a_notice_fits_the_header_without_pushing_anything_out(
+    shown_window, qt_app, width
+) -> None:
+    """The notice area is never dropped for space, so it has to fit at 860 too.
+
+    Everything else in the header gives something up as the window narrows.
+    A notice cannot: hiding the one control that says a value was replaced is
+    the fault it was built to fix. So the check is that it fits alongside the
+    controls that are also never dropped - the search box and the profile.
+    """
+    shown_window.resize(width, 760)
+    _settle(qt_app)
+    header = shown_window._header  # noqa: SLF001
+    header.set_notices([Notice(text="A value was replaced.", page="settings")])
+    _settle(qt_app)
+
+    notice = header.notice_button
+    assert notice.isVisible()
+    assert notice.width() > 0 and notice.height() > 0
+
+    overflowing = [
+        (child.objectName(), child.geometry().right(), header.width())
+        for child in (notice, header._search_field, header._profile)  # noqa: SLF001
+        if child.isVisible() and child.geometry().right() > header.width()
+    ]
+    assert overflowing == []
 
 
 @pytest.mark.parametrize("width", TEST_WIDTHS)

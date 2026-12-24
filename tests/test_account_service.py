@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from pulse.data.context import DataContext
-from pulse.services.account_service import AccountService
+from pulse.services.account_service import AccountService, describe_replaced
 from pulse.services.remote import NotSignedIn, RemoteError
 from pulse.services.settings_service import SettingsService
 from pulse.services.sync_service import SyncService
@@ -32,6 +32,8 @@ class FakeRemote:
         """Records per pull. ``None`` sends everything in one page."""
         self.kept: list[dict] = []
         """Values the server held on to after losing a conflict."""
+        self.replaced_on_push = 0
+        """How many stored records displaced another computer's value."""
 
     # -- helpers the service calls -------------------------------------
     def _maybe_fail(self) -> None:
@@ -96,7 +98,12 @@ class FakeRemote:
                 **record, "revision": self.revision
             }
             outcomes.append({"uuid": record["uuid"], "status": "stored"})
-        return {"revision": self.revision, "outcomes": outcomes, "rejected_older": 0}
+        return {
+            "revision": self.revision,
+            "outcomes": outcomes,
+            "rejected_older": 0,
+            "replaced": self.replaced_on_push,
+        }
 
     def pull(self, token, *, since, limit=500):
         self.calls.append("pull")
@@ -704,6 +711,65 @@ class TestComingBackForThemAfterAnUpdate:
 
         assert later.unreadable == 1
         assert "left on the server" in later.describe()
+
+
+class TestBeingToldAValueWasReplaced:
+    """Keeping the losing value is only half of it; saying so is the other half.
+
+    Taking the later edit is the rule, and the value that lost is kept. But
+    the student is not watching the server, a sync runs on a timer, and
+    nothing used to mention it - so "kept" was indistinguishable from "gone"
+    unless they happened to open Settings and press a button they had no
+    reason to press.
+    """
+
+    def test_a_sync_that_replaced_a_value_reports_it(self, service):
+        accounts, remote, data = signed_in(service)
+        remote.replaced_on_push = 1
+        data.db.execute("INSERT INTO exercises (name, muscle_group) VALUES ('A','push')")
+
+        report = accounts.sync_now()
+
+        assert report.replaced == 1
+
+    def test_a_sync_that_replaced_nothing_reports_nothing(self, service):
+        accounts, _, data = signed_in(service)
+        data.db.execute("INSERT INTO exercises (name, muscle_group) VALUES ('A','push')")
+
+        assert accounts.sync_now().replaced == 0
+
+    def test_the_student_is_told_where_the_earlier_value_is(self, service):
+        accounts, remote, data = signed_in(service)
+        remote.replaced_on_push = 1
+        data.db.execute("INSERT INTO exercises (name, muscle_group) VALUES ('A','push')")
+
+        said = accounts.sync_now().describe()
+
+        assert "1 earlier value from another computer was replaced" in said
+        assert "Earlier versions kept on the server" in said
+
+    def test_several_replaced_values_are_counted_and_read_as_plural(self):
+        said = describe_replaced(3)
+        assert said.startswith("3 earlier values from another computer were replaced")
+
+    def test_one_reads_as_singular(self):
+        assert describe_replaced(1).startswith(
+            "1 earlier value from another computer was replaced"
+        )
+
+    def test_the_directions_can_be_left_off_for_a_control_that_leads_there(self):
+        assert "Settings" not in describe_replaced(1, where=False)
+        assert "Settings" in describe_replaced(1)
+
+    def test_it_is_said_alongside_what_the_sync_did_not_instead_of_it(self, service):
+        accounts, remote, data = signed_in(service)
+        remote.replaced_on_push = 1
+        data.db.execute("INSERT INTO exercises (name, muscle_group) VALUES ('A','push')")
+
+        said = accounts.sync_now().describe()
+
+        assert said.startswith("Synced: sent 1")
+        assert "replaced" in said
 
 
 class TestTheValuesSyncingReplaced:

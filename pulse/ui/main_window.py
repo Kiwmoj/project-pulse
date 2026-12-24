@@ -26,6 +26,7 @@ from datetime import date
 
 from pulse.core.datetime_utils import today
 from pulse.core.logging_setup import get_logger
+from pulse.services.account_service import describe_replaced
 from pulse.services.registry import Services
 from pulse.services.search_service import SearchResult
 from pulse.ui.background import BackgroundWork
@@ -46,6 +47,7 @@ from pulse.ui.pages.training_page import TrainingPage
 from pulse.ui.theme.icons import app_icon
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.frameless import ResizeFrame
+from pulse.ui.widgets.notice_button import Notice
 from pulse.ui.widgets.header_bar import HeaderBar
 from pulse.ui.widgets.page_transition import PageFade
 from pulse.ui.widgets.layout_helpers import hbox, vbox
@@ -81,6 +83,11 @@ class MainWindow(QMainWindow):
         # not be the thing that opens a socket.
         self._background: BackgroundWork | None = None
         self._last_date = today()
+        #: Values a background sync replaced and nobody has been told about.
+        #: Counted across syncs: two passes that replace one value each owe
+        #: the student one notice saying two, not a notice that forgets the
+        #: first. Cleared when the notice is opened.
+        self._replaced_unread = 0
 
         self.setWindowTitle(APP_DISPLAY_NAME)
         self.setWindowIcon(app_icon())
@@ -127,6 +134,7 @@ class MainWindow(QMainWindow):
         self._header.close_requested.connect(self.close)
         self._header.page_requested.connect(self.navigate)
         self._header.result_activated.connect(self._open_search_result)
+        self._header.notice_activated.connect(self._open_notice)
         content_layout.addWidget(self._header)
 
         self._stack = QStackedWidget(content)
@@ -214,6 +222,7 @@ class MainWindow(QMainWindow):
             )
             page.preferences_changed.connect(self._on_preferences_changed)
             page.account_changed.connect(self._refresh_storage_note)
+            page.account_changed.connect(self._drop_notices_without_an_account)
             page.data_restored.connect(self._on_data_restored)
             page.profile_changed.connect(self._refresh_dashboard)
             page.profile_changed.connect(self._refresh_profile)
@@ -291,10 +300,61 @@ class MainWindow(QMainWindow):
         # answer, and a page showing synced records may now be out of date.
         self._refresh_storage_note()
         report = getattr(outcome, "report", None)
+        replaced = int(getattr(report, "replaced", 0) or 0)
+        if replaced:
+            # Nothing else would say so. This sync ran on a timer, the window
+            # was showing something else, and the value it pushed out of the
+            # way is on the server where the student has no reason to look.
+            self._replaced_unread += replaced
+            self._show_notices()
         if report is not None and report.total:
             # Records arrived or went. Whatever is on screen was drawn before
             # they did.
             self._reload_current_page()
+
+    # ------------------------------------------------------------- notices
+
+    def _notices(self) -> tuple[Notice, ...]:
+        """Everything the header should be saying right now."""
+        if not self._replaced_unread:
+            return ()
+        return (
+            Notice(
+                text=describe_replaced(self._replaced_unread, where=False),
+                page="settings",
+                key="replaced",
+            ),
+        )
+
+    def _show_notices(self) -> None:
+        self._header.set_notices(self._notices())
+
+    def _drop_notices_without_an_account(self) -> None:
+        """Signing out takes the notice with it.
+
+        Reading a replaced value needs the account's token, and the values
+        themselves are on the server. A notice left behind after signing out
+        would lead to a dialog that could only come back empty.
+        """
+        accounts = getattr(self._services, "accounts", None)
+        if accounts is None or not accounts.signed_in():
+            self._replaced_unread = 0
+            self._show_notices()
+
+    def _open_notice(self, notice: object) -> None:
+        """Take the student to the thing the notice is about, and stop saying it."""
+        key = getattr(notice, "key", "")
+        page_key = getattr(notice, "page", "")
+        if key == "replaced":
+            self._replaced_unread = 0
+        self._show_notices()
+        if page_key:
+            self.navigate(page_key)
+        if key == "replaced":
+            page = self._pages.get("settings")
+            card = getattr(page, "account_card", None)
+            if card is not None:
+                card.show_replaced_values()
 
     def navigate(self, page_key: str, *, remember: bool = True) -> None:
         """Show the page for ``page_key``, or the Command Center if unknown."""

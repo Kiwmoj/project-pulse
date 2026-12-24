@@ -6,8 +6,10 @@ local profile, and owns the window controls. Dragging it moves the window
 through the OS rather than by moving geometry by hand, which keeps snapping
 and multi-monitor behaviour native.
 
-There is no notification area. Nothing in the application raises
-notifications yet, and a bell that can never ring is decoration.
+The notice area next to the date is hidden until something has actually
+happened - a bell that can never ring is decoration, and for most of this
+application nothing rings. Syncing is the exception: see
+:mod:`pulse.ui.widgets.notice_button`.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from pulse.ui.navigation import PageSpec
 from pulse.ui.theme.theme_manager import ThemeManager
 from pulse.ui.widgets.labels import styled_label
 from pulse.ui.widgets.layout_helpers import hbox, vbox
+from pulse.ui.widgets.notice_button import Notice, NoticeButton
 from pulse.ui.widgets.profile_button import ProfileButton
 from pulse.ui.widgets.search_field import SearchField
 from pulse.ui.widgets.search_popup import SearchResultsPopup
@@ -90,6 +93,9 @@ class HeaderBar(QFrame):
     #: A search result was chosen. Carries a
     #: :class:`~pulse.services.search_service.SearchResult`.
     result_activated = Signal(object)
+    #: The notice area was clicked. Carries a
+    #: :class:`~pulse.ui.widgets.notice_button.Notice`.
+    notice_activated = Signal(object)
 
     def __init__(
         self,
@@ -128,6 +134,10 @@ class HeaderBar(QFrame):
         self._date = styled_label(format_full_date(today()), "HeaderMeta", parent=self)
         layout.addWidget(self._date)
 
+        self._notices = NoticeButton(theme, parent=self)
+        self._notices.activated.connect(self.notice_activated.emit)
+        layout.addWidget(self._notices)
+
         self._profile = ProfileButton(theme, parent=self)
         self._profile.page_requested.connect(self.page_requested.emit)
         layout.addWidget(self._profile)
@@ -163,6 +173,14 @@ class HeaderBar(QFrame):
     def set_maximised(self, maximised: bool) -> None:
         self._maximise.set_icon_name("restore" if maximised else "maximise")
         self._maximise.setToolTip("Restore" if maximised else "Maximise")
+
+    def set_notices(self, notices: tuple[Notice, ...] | list[Notice]) -> None:
+        """Show these in the notice area, or hide it when there are none."""
+        self._notices.set_notices(notices)
+
+    @property
+    def notice_button(self) -> NoticeButton:
+        return self._notices
 
     def focus_search(self) -> None:
         """Put the cursor in the search box (Ctrl+K)."""

@@ -228,6 +228,41 @@ class TestSync:
         summary = client.get(f"{API}/sync/summary", headers=auth).json()
         assert summary["records"] == 2 and summary["by_kind"] == {"activity": 2}
 
+    def test_the_push_answer_says_a_value_was_replaced(self, client, verified):
+        """So PULSE can tell the student, rather than leaving them to look."""
+        auth = bearer(verified)
+        client.post(
+            f"{API}/sync/push",
+            json={"records": self.RECORDS, "device_label": "Laptop"},
+            headers=auth,
+        )
+        answer = client.post(
+            f"{API}/sync/push",
+            json={
+                "records": [
+                    {
+                        "kind": "activity",
+                        "uuid": "u1",
+                        "payload": {"km": 9},
+                        "updated_at": "2026-12-09T10:00:00",
+                    }
+                ],
+                "device_label": "School computer",
+            },
+            headers=auth,
+        ).json()
+        assert answer["replaced"] == 1
+        assert [o["replaced"] for o in answer["outcomes"]] == [True]
+
+    def test_an_ordinary_push_answer_replaces_nothing(self, client, verified):
+        answer = client.post(
+            f"{API}/sync/push",
+            json={"records": self.RECORDS, "device_label": "Laptop"},
+            headers=bearer(verified),
+        ).json()
+        assert answer["replaced"] == 0
+        assert [o["replaced"] for o in answer["outcomes"]] == [False, False]
+
     def test_a_replaced_value_can_be_read_back_over_http(self, client, verified):
         """The route PULSE calls to show a student what syncing replaced."""
         auth = bearer(verified)

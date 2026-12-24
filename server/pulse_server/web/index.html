@@ -26,8 +26,7 @@
     <h2>Sign in</h2>
     <p class="quiet">
       This is a companion to the PULSE desktop application, not a replacement
-      for it. It reads and adds records on your account's server. It stores
-      nothing on this phone, and it shows only what has been synced.
+      for it. It reads and adds records on your account's server. It keeps no records on this phone, and it shows only what has been synced.
     </p>
     <form id="sign-in-form" novalidate>
       <label for="email">Email</label>
@@ -38,13 +37,113 @@
       <input type="password" id="password" name="password"
              autocomplete="current-password" required>
 
+      <label class="check">
+        <input type="checkbox" id="keep-signed-in" checked>
+        Keep me signed in on this phone
+      </label>
+
       <button type="submit" class="primary">Sign in</button>
     </form>
-    <p class="quiet">
-      Accounts are made in the desktop application. There is no sign-up here
-      yet, and no "forgot password" - both need email, which this page cannot
-      send on its own.
+
+    <!-- Hidden until /health says this server is taking new accounts, so the
+         button never leads to a form the server will refuse. -->
+    <div id="sign-up-offer" hidden>
+      <p class="quiet">New here?</p>
+      <button type="button" class="secondary" data-go="view-sign-up">
+        Create an account
+      </button>
+    </div>
+    <p class="quiet" id="sign-up-closed" hidden>
+      This server is not taking new accounts at the moment. An account made in
+      the PULSE desktop application works here.
     </p>
+    <p class="quiet">
+      There is no "forgot password" on this page yet. The desktop application
+      can send you a reset link.
+    </p>
+  </section>
+
+  <!-- ------------------------------------------------------ creating one -->
+  <section id="view-sign-up" class="view" hidden>
+    <h2>Create an account</h2>
+    <p class="quiet">
+      An account holds your records on this server so your phone and your
+      computers see the same thing. PULSE works without one - everything stays
+      on the computer instead.
+    </p>
+    <form id="sign-up-form" novalidate>
+      <label for="new-name">What should PULSE call you?</label>
+      <input type="text" id="new-name" autocomplete="name" maxlength="80"
+             required>
+
+      <label for="new-email">Email</label>
+      <input type="email" id="new-email" autocomplete="email"
+             inputmode="email" required>
+      <p class="hint">You will have to confirm this address before anything syncs.</p>
+
+      <label for="new-password">Password</label>
+      <input type="password" id="new-password" autocomplete="new-password"
+             required>
+      <p class="hint" id="password-hint">
+        At least 10 characters. A short phrase you can remember beats a short
+        word you cannot.
+      </p>
+
+      <label for="new-birth-year">Which year were you born?</label>
+      <input type="number" id="new-birth-year" inputmode="numeric"
+             min="1900" max="2200" step="1" required>
+      <p class="hint" id="age-hint"></p>
+
+      <!-- Appears only when the year entered is under the server's consent
+           age. The server decides for real; this mirrors its arithmetic so
+           the field is there before the form is sent rather than after a
+           refusal. -->
+      <div id="guardian-wrap" hidden>
+        <label for="new-guardian">A parent or guardian's email</label>
+        <input type="email" id="new-guardian" inputmode="email">
+        <p class="hint">
+          They get a link asking them to approve the account. Until they do,
+          nothing syncs. It has to be a different address from your own.
+        </p>
+      </div>
+
+      <label class="check">
+        <input type="checkbox" id="new-keep-signed-in" checked>
+        Keep me signed in on this phone
+      </label>
+
+      <button type="submit" class="primary">Create the account</button>
+      <button type="button" class="link" data-go="view-sign-in">
+        I already have one
+      </button>
+    </form>
+  </section>
+
+  <!-- -------------------------------------------------- confirming email -->
+  <!-- Registering signs you in, but the server refuses to sync until the
+       address is confirmed, so landing on the home view would show nothing
+       but a 403. This view says what is missing and how to finish. -->
+  <section id="view-confirm" class="view" hidden>
+    <h2>One more step</h2>
+    <div class="note">
+      <p id="confirm-what"></p>
+      <p id="confirm-guardian" hidden></p>
+    </div>
+    <p class="quiet">
+      Your records cannot sync until this is done. Nothing is lost in the
+      meantime - the account is made and waiting.
+    </p>
+    <div class="actions">
+      <button type="button" class="primary" id="confirm-again">
+        I have confirmed it - continue
+      </button>
+      <button type="button" class="secondary" id="confirm-resend">
+        Send the email again
+      </button>
+      <button type="button" class="link" id="confirm-sign-out">
+        Sign out
+      </button>
+    </div>
   </section>
 
   <!-- ------------------------------------------------------------ today -->
@@ -164,9 +263,10 @@
 
 <footer>
   <p class="quiet">
-    Signing in here keeps you signed in until you close the tab. Your records
-    stay on the server and on whichever computers you sync; nothing is written
-    to this phone.
+    With "Keep me signed in" ticked, this phone remembers the sign-in until you
+    press Sign out, even after the browser is closed. Untick it on a phone
+    other people use. Your records stay on the server and on whichever
+    computers you sync.
   </p>
 </footer>
 

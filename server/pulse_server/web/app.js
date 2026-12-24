@@ -28,11 +28,51 @@ const PULL_PAGE = 500;
 /* Session, not local: a phone gets handed around, and a student who signs in
    on a friend's should not still be signed in tomorrow. The cost is signing
    in again after closing the tab, which is the right way round. */
-const store = window.sessionStorage;
+/* Where the sign-in is kept on this phone. "Keep me signed in" puts it in
+ * localStorage, which survives closing the browser. Without it the sign-in
+ * goes in sessionStorage, which is gone when the tab closes. It is only ever
+ * in one of the two, never both, so signing out cannot leave a copy behind. */
+const SIGN_IN_KEYS = ['access', 'refresh', 'account'];
+let store = window.localStorage.getItem('access') !== null
+  ? window.localStorage
+  : window.sessionStorage;
+
+/** Move the sign-in to where the person asked for it. */
+function keepSignedIn(remember) {
+  const chosen = remember ? window.localStorage : window.sessionStorage;
+  const other = remember ? window.sessionStorage : window.localStorage;
+  for (const key of SIGN_IN_KEYS) {
+    const value = store.getItem(key);
+    if (value !== null) chosen.setItem(key, value);
+    other.removeItem(key);
+  }
+  store = chosen;
+}
+
+/** Remove the sign-in from both places, whichever one it was in. */
+function forgetSignIn() {
+  for (const key of SIGN_IN_KEYS) {
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+  }
+}
 
 const state = {
   account: null,
   records: new Map(),   // uuid -> record, newest copy of each
+};
+
+/* What this particular server allows. Read from /health rather than written
+   in here, because the ages are the server's settings and a second copy of
+   them would eventually disagree with the first.
+
+   registrationOpen starts null, meaning "not asked yet". Null is not false:
+   a server we could not reach is not a server that refuses new accounts, and
+   the page says neither thing until it knows. */
+const limits = {
+  minAge: null,
+  consentAge: null,
+  registrationOpen: null,
 };
 
 /* ------------------------------------------------------------- plumbing */
@@ -49,7 +89,12 @@ function show(viewId) {
   for (const view of document.querySelectorAll('.view')) {
     view.hidden = view.id !== viewId;
   }
-  $('sign-out').hidden = viewId === 'view-sign-in';
+  // Nothing to sign out of on the two views you reach before having a
+  // session; the confirm view carries a sign-out of its own, in the group of
+  // actions it offers, so the header one would be a second copy.
+  $('sign-out').hidden = (
+    viewId === 'view-sign-in' || viewId === 'view-sign-up' || viewId === 'view-confirm'
+  );
   window.scrollTo(0, 0);
 }
 
@@ -84,7 +129,35 @@ function today() {
 
 /* ------------------------------------------------------------------ api */
 
-class Failed extends Error {}
+class Failed extends Error {
+  constructor(message, code = '') {
+    super(message);
+    this.code = code;   // the server's machine-readable "error", when it sent one
+  }
+}
+
+/* The message to show for a refusal.
+ *
+ * The server's own errors arrive as {"error": code, "detail": "a sentence"}.
+ * FastAPI's request validation does not go through that handler, so a body
+ * the schema rejects arrives as {"detail": [ {...}, {...} ]} instead. Reading
+ * .detail blindly puts "[object Object]" on the screen, which tells a student
+ * nothing. Handle both shapes.
+ */
+function refusal(payload, status) {
+  const detail = payload && payload.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const first = detail.find((item) => item && typeof item.msg === 'string');
+    if (first) {
+      const where = Array.isArray(first.loc) ? first.loc[first.loc.length - 1] : '';
+      return where
+        ? `${first.msg} (${where}).`
+        : `${first.msg}.`;
+    }
+  }
+  return `The server refused that (${status}).`;
+}
 
 async function call(path, { method = 'GET', body = null, auth = true } = {}) {
   const headers = {};
@@ -118,7 +191,10 @@ async function call(path, { method = 'GET', body = null, auth = true } = {}) {
   }
 
   if (!response.ok) {
-    throw new Failed(payload.detail || `The server refused that (${response.status}).`);
+    throw new Failed(
+      refusal(payload, response.status),
+      typeof payload.error === 'string' ? payload.error : '',
+    );
   }
   return payload;
 }
@@ -160,6 +236,37 @@ function keep(answer) {
   }
 }
 
+/* ------------------------------------------------- what this server allows */
+
+/** Ask the server its rules, and shape the sign-up offer to match. */
+async function askWhatIsAllowed() {
+  try {
+    const health = await call('/health', { auth: false });
+    if (Number.isFinite(health.min_age)) limits.minAge = health.min_age;
+    if (Number.isFinite(health.consent_age)) limits.consentAge = health.consent_age;
+    limits.registrationOpen = Boolean(health.registration_open);
+  } catch (err) {
+    // Leave registrationOpen null. Saying "this server is not taking new
+    // accounts" because a phone lost signal for a second would be a lie.
+    limits.registrationOpen = null;
+  }
+  applyLimits();
+}
+
+function applyLimits() {
+  $('sign-up-offer').hidden = limits.registrationOpen !== true;
+  $('sign-up-closed').hidden = limits.registrationOpen !== false;
+
+  $('age-hint').textContent = limits.minAge === null
+    ? ''
+    : `PULSE accounts are for students aged ${limits.minAge} and over.`
+      + (limits.consentAge !== null && limits.consentAge > limits.minAge
+          ? ` Under ${limits.consentAge}, a parent or guardian has to approve it.`
+          : '');
+
+  syncGuardianField();
+}
+
 /* -------------------------------------------------------------- signing */
 
 async function signIn(event) {
@@ -181,9 +288,172 @@ async function signIn(event) {
       body: { email, password, device_label: 'Phone browser' },
     });
     keep(answer);
+    keepSignedIn($('keep-signed-in').checked);
     $('password').value = '';
     say('');
-    await openHome();
+    await afterAuth();
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* Where to go once there is a session.
+ *
+ * Signing in succeeds before the address is confirmed - deliberately, so the
+ * person can get in and see why they are stuck. But the server refuses every
+ * sync route until it is, so sending them to the home view would show an
+ * empty list under an error. Send them to the view that says what is left to
+ * do instead. */
+async function afterAuth() {
+  const account = state.account;
+  if (account && account.can_sync === false) {
+    openConfirm();
+    return;
+  }
+  await openHome();
+}
+
+/* -------------------------------------------------------------- signing up */
+
+/** The server's own arithmetic: a birthday that has not happened this year
+ *  must not round a fifteen year old up to sixteen. The server decides for
+ *  real - this only decides whether to show the guardian field. */
+function ageFromYear(year) {
+  return new Date().getFullYear() - year - 1;
+}
+
+function syncGuardianField() {
+  const raw = $('new-birth-year').value.trim();
+  const year = Number(raw);
+  const known = raw !== '' && Number.isInteger(year) && limits.consentAge !== null;
+  const needed = known && ageFromYear(year) < limits.consentAge;
+  $('guardian-wrap').hidden = !needed;
+  if (!needed) $('new-guardian').value = '';
+}
+
+async function signUp(event) {
+  event.preventDefault();
+  const button = event.target.querySelector('button[type=submit]');
+
+  const name = $('new-name').value.trim();
+  const email = $('new-email').value.trim();
+  const password = $('new-password').value;
+  const yearRaw = $('new-birth-year').value.trim();
+  const guardian = $('new-guardian').value.trim();
+
+  /* Registering is rate limited to a handful of attempts an hour, so a
+     mistake that is obvious here should not cost one of them. The server
+     checks all of this again and has the final say. */
+  if (!name) { say('Enter the name you want to be called.', true); return; }
+  if (!email) { say('Enter your email address.', true); return; }
+  if (!password) { say('Choose a password.', true); return; }
+  if (password.length < 10) {
+    say('Use at least 10 characters in the password.', true);
+    return;
+  }
+  if (!yearRaw) { say('Enter the year you were born.', true); return; }
+  const year = Number(yearRaw);
+  const thisYear = new Date().getFullYear();
+  if (!Number.isInteger(year) || year < thisYear - 120 || year > thisYear) {
+    say('Enter the year you were born, as four digits.', true);
+    return;
+  }
+  if (!$('guardian-wrap').hidden && !guardian) {
+    say('Enter an email address for your parent or guardian.', true);
+    return;
+  }
+
+  const body = {
+    email,
+    password,
+    display_name: name,
+    birth_year: year,
+    device_label: 'Phone browser',
+  };
+  if (guardian) body.guardian_email = guardian;
+
+  button.disabled = true;
+  say('Creating your account…');
+  try {
+    const answer = await call('/auth/register', {
+      method: 'POST',
+      auth: false,
+      body,
+    });
+    keep(answer);
+    keepSignedIn($('new-keep-signed-in').checked);
+    $('new-password').value = '';
+    say('');
+    openConfirm();
+  } catch (err) {
+    // If the server disagrees about the age - its clock and this phone's can
+    // fall on different sides of a new year - reveal the field it is asking
+    // for instead of leaving the person to guess.
+    if (err.code === 'guardian_email_required') $('guardian-wrap').hidden = false;
+    say(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------ confirming email */
+
+function openConfirm() {
+  const account = state.account || {};
+  show('view-confirm');
+
+  $('confirm-what').textContent = account.email
+    ? `Open the email we sent to ${account.email} and follow the link in it.`
+    : 'Open the email we sent you and follow the link in it.';
+
+  const waiting = account.guardian_consent_required && !account.guardian_consent_given;
+  const line = $('confirm-guardian');
+  line.hidden = !waiting;
+  line.textContent = waiting
+    ? 'A parent or guardian also has to approve this account. They have been '
+      + 'sent a link of their own.'
+    : '';
+}
+
+/** Ask the server what the account looks like now, and keep the answer. */
+async function reloadAccount() {
+  const account = await authed('/auth/me');
+  state.account = account;
+  store.setItem('account', JSON.stringify(account));
+  return account;
+}
+
+async function recheckConfirmation() {
+  const button = $('confirm-again');
+  button.disabled = true;
+  say('Checking…');
+  try {
+    const account = await reloadAccount();
+    if (account.can_sync) {
+      say('');
+      await openHome();
+      return;
+    }
+    openConfirm();
+    say('That is not confirmed yet. Follow the link in the email, then press this again.', true);
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function resendConfirmation() {
+  const button = $('confirm-resend');
+  button.disabled = true;
+  say('Sending…');
+  try {
+    const answer = await authed('/auth/resend-verification', { method: 'POST' });
+    say(answer.sent
+      ? 'Sent. It can take a minute to arrive.'
+      : (answer.detail || 'That address is already confirmed.'));
   } catch (err) {
     say(err.message, true);
   } finally {
@@ -196,7 +466,7 @@ function signOut() {
   // the local keys go first: a student pressing this on a borrowed phone must
   // end up signed out whether or not the network answers.
   const token = store.getItem('refresh');
-  store.clear();
+  forgetSignIn();
   state.account = null;
   state.records.clear();
   if (token) {
@@ -438,10 +708,15 @@ function start() {
   $('journal-date').value = today();
 
   $('sign-in-form').addEventListener('submit', signIn);
+  $('sign-up-form').addEventListener('submit', signUp);
   $('activity-form').addEventListener('submit', addActivity);
   $('journal-form').addEventListener('submit', addJournal);
   $('activity-type').addEventListener('change', syncActivityFields);
+  $('new-birth-year').addEventListener('input', syncGuardianField);
   $('sign-out').addEventListener('click', signOut);
+  $('confirm-sign-out').addEventListener('click', signOut);
+  $('confirm-again').addEventListener('click', recheckConfirmation);
+  $('confirm-resend').addEventListener('click', resendConfirmation);
   $('refresh').addEventListener('click', load);
 
   for (const button of document.querySelectorAll('[data-go]')) {
@@ -452,9 +727,19 @@ function start() {
   }
 
   syncActivityFields();
+  syncGuardianField();
+  askWhatIsAllowed();
 
   if (store.getItem('access')) {
-    openHome().catch((err) => say(err.message, true));
+    // The stored copy of the account can be out of date - the address may
+    // have been confirmed on another device since. Ask before deciding which
+    // view this person belongs on.
+    reloadAccount()
+      .then(afterAuth)
+      .catch((err) => {
+        show('view-sign-in');
+        say(err.message, true);
+      });
   } else {
     show('view-sign-in');
   }
